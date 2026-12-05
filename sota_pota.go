@@ -3,8 +3,9 @@ package main
 // sota_pota.go — SOTA Spotter and POTA live activation integration.
 //
 // Fetches live activations every 5 minutes from:
-//   SOTA: https://api2.sota.org.uk/api/spots/10/-1   (last 10 spots, all bands)
-//   POTA: https://api.pota.app/spots                 (all current spots)
+//   SOTA: https://spothole.app/api/v1/spots?source=SOTA   (Spothole open API;
+//         the SOTA API itself is not called — its ToS forbid unapproved AI clients)
+//   POTA: https://api.pota.app/spot/activator             (all current activator spots)
 //
 // Cross-references with APRS stations in the packet history and sends a
 // push notification + WS message when a SOTA/POTA activator is heard.
@@ -13,9 +14,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,37 +27,37 @@ import (
 // ── Data types ─────────────────────────────────────────────────────────────
 
 type SOTASpot struct {
-	ID          int    `json:"id"`
-	Callsign    string `json:"activatorCallsign"`
-	SummitCode  string `json:"summitCode"`
-	SummitName  string `json:"summitName"`
-	Frequency   string `json:"frequency"`
-	Mode        string `json:"mode"`
-	TimeStamp   string `json:"timeStamp"`
+	ID         int    `json:"id"`
+	Callsign   string `json:"activatorCallsign"`
+	SummitCode string `json:"summitCode"`
+	SummitName string `json:"summitName"`
+	Frequency  string `json:"frequency"`
+	Mode       string `json:"mode"`
+	TimeStamp  string `json:"timeStamp"`
 }
 
 type POTASpot struct {
-	Callsign    string `json:"activator"`
-	ParkCode    string `json:"reference"`
-	ParkName    string `json:"name"`
-	Frequency   string `json:"frequency"`
-	Mode        string `json:"mode"`
-	SpotTime    string `json:"spotTime"`
-	Comments    string `json:"comments"`
+	Callsign  string `json:"activator"`
+	ParkCode  string `json:"reference"`
+	ParkName  string `json:"name"`
+	Frequency string `json:"frequency"`
+	Mode      string `json:"mode"`
+	SpotTime  string `json:"spotTime"`
+	Comments  string `json:"comments"`
 }
 
 // SotaPotaEntry is the unified format served to the web map.
 type SotaPotaEntry struct {
-	Callsign    string  `json:"callsign"`
-	Type        string  `json:"type"`       // "sota" | "pota"
-	Reference   string  `json:"reference"`  // summit code or park code
-	Name        string  `json:"name"`
-	Frequency   string  `json:"frequency"`
-	Mode        string  `json:"mode"`
-	SpotTime    string  `json:"spot_time"`
-	OnAPRS      bool    `json:"on_aprs"`    // true if heard on APRS
-	APRSLat     float64 `json:"aprs_lat,omitempty"`
-	APRSLon     float64 `json:"aprs_lon,omitempty"`
+	Callsign  string  `json:"callsign"`
+	Type      string  `json:"type"`      // "sota" | "pota"
+	Reference string  `json:"reference"` // summit code or park code
+	Name      string  `json:"name"`
+	Frequency string  `json:"frequency"`
+	Mode      string  `json:"mode"`
+	SpotTime  string  `json:"spot_time"`
+	OnAPRS    bool    `json:"on_aprs"` // true if heard on APRS
+	APRSLat   float64 `json:"aprs_lat,omitempty"`
+	APRSLon   float64 `json:"aprs_lon,omitempty"`
 }
 
 var (
@@ -109,28 +112,61 @@ func fetchSotaPota() {
 	notifySotaPota(spots)
 }
 
+// fetchSOTA reads SOTA spots via Spothole's open JSON API (spothole.app), which
+// explicitly permits reuse of its data. We do NOT call the SOTA API directly
+// (its ToS forbid AI-generated clients without approval). Poll interval is 5 min.
 func fetchSOTA() ([]SotaPotaEntry, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get("https://api2.sota.org.uk/api/spots/10/-1")
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequest("GET", "https://spothole.app/api/v1/spots?source=SOTA&limit=200&max_age=7200", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "aprsnet.uk (2E0LXY)")
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	var raw []SOTASpot
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("spothole HTTP %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	var raw []struct {
+		DxCall  string  `json:"dx_call"`
+		Freq    float64 `json:"freq"`
+		Mode    string  `json:"mode"`
+		TimeISO string  `json:"time_iso"`
+		QRT     bool    `json:"qrt"`
+		SigRefs []struct {
+			Sig  string `json:"sig"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"sig_refs"`
+	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
 	}
 	var out []SotaPotaEntry
+	seen := map[string]bool{}
 	for _, s := range raw {
+		if s.QRT || len(s.SigRefs) == 0 || s.SigRefs[0].ID == "" {
+			continue
+		}
+		call := strings.ToUpper(strings.TrimSpace(s.DxCall))
+		ref := s.SigRefs[0].ID
+		key := call + "|" + ref + "|" + strconv.FormatFloat(s.Freq, 'f', 0, 64)
+		if call == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, SotaPotaEntry{
-			Callsign:  strings.ToUpper(strings.TrimSpace(s.Callsign)),
+			Callsign:  call,
 			Type:      "sota",
-			Reference: s.SummitCode,
-			Name:      s.SummitName,
-			Frequency: s.Frequency,
+			Reference: ref,
+			Name:      s.SigRefs[0].Name,
+			Frequency: strconv.FormatFloat(s.Freq/1000, 'f', -1, 64), // Hz -> kHz, as POTA
 			Mode:      s.Mode,
-			SpotTime:  s.TimeStamp,
+			SpotTime:  strings.TrimSuffix(strings.Split(s.TimeISO, "+")[0], "Z"),
 		})
 	}
 	return out, nil
@@ -138,7 +174,7 @@ func fetchSOTA() ([]SotaPotaEntry, error) {
 
 func fetchPOTA() ([]SotaPotaEntry, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get("https://api.pota.app/spots")
+	resp, err := client.Get("https://api.pota.app/spot/activator")
 	if err != nil {
 		return nil, err
 	}
