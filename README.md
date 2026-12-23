@@ -61,6 +61,23 @@ The server powers four dedicated clients — all open source under GPL v3:
 - Regional profile confirmation and radio-setting mismatch warnings
 - One-click board-specific GitHub firmware updates and CSV history export
 
+### 🛰 LoRa tracker and iGate telemetry contract
+
+Trackers and iGates share the built-in MQTT broker (TCP 1883; connect to `80.64.216.113`, as Cloudflare does not proxy this port). Username is the member callsign, password the member password, client ID the device callsign. Devices publish JSON to `aprsnet/{owner}/{device}/telemetry`, subscribe to `aprsnet/{owner}/{device}/cmd`, and appear together under **My LoRa APRS Devices**.
+
+| Telemetry key | Used by | Notes |
+|---------------|---------|-------|
+| `device_type` | both | `igate` or `tracker`. Without it, a message with `gps_fix`, `beacons` and `batt_pct` is a tracker; otherwise the previous type is kept (default `igate`) |
+| `fw`, `uptime`, `heap`, `rx`, `tx`, `board` | both | Uptime in seconds, heap in bytes |
+| `batt` or `batt_v` | both | Volts; `batt` wins |
+| `latitude`/`longitude` or `lat`/`lon` | both | The long names win. `lat`/`lon` must be a valid pair and imply `position_source` `GPS` if none is sent |
+| `batt_pct`, `sats`, `beacons` | tracker | Battery 0 to 100, satellites in use, beacons sent |
+| `gps_fix` | tracker | When `false` the last position is kept and marked "last known" |
+| `speed_kph`, `alt` | tracker | km/h and metres; shown as mph and metres unless `speed_unit` / `altitude_unit` say otherwise |
+| `wifi_rssi`, `aprs_server`, `local_ip`, `heard` | iGate | `heard` feeds the 24-hour station history |
+
+The device list (`GET /api/member/igates` and the `igate_status` WebSocket message) returns these as `device_type`, `battery_v`, `battery_pct`, `satellites`, `gps_fix`, `speed_kph`, `altitude_m` and `beacons` alongside the existing fields. The `igate` names are retained for compatibility.
+
 ### 📱 TCP APRS-IS Client Server (port 14580)
 
 - Standard APRS-IS protocol — compatible with APRSDroid, YAAC, APRSIS32, Xastir, Direwolf
