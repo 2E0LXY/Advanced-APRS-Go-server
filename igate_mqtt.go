@@ -1,6 +1,7 @@
 package main
 
-// igate_mqtt.go — Minimal MQTT 3.1.1 broker for per-member iGate management.
+// igate_mqtt.go — Minimal MQTT 3.1.1 broker for per-member management of LoRa
+// APRS iGates and trackers. Both use the same topics; "igate" in names covers both.
 //
 // Architecture:
 //   Device (ESP32) → TCP :1883 → this broker → iGateStore → WS push to member
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -68,7 +70,17 @@ type IGateDevice struct {
 	CodingRate       int                 `json:"coding_rate,omitempty"`
 	TXPower          int                 `json:"tx_power,omitempty"`
 	Heard            []IGateHeardSummary `json:"heard_24h"`
-	conn             *mqttConn
+	// DeviceType is "igate" or "tracker" and is always emitted.
+	DeviceType string `json:"device_type"`
+	BatteryPct int    `json:"battery_pct,omitempty"`
+	Satellites int    `json:"satellites,omitempty"`
+	// GPSFix is nil when the device has never reported it. The pointee is
+	// replaced, never modified, so shallow copies of the struct stay safe.
+	GPSFix    *bool   `json:"gps_fix,omitempty"`
+	SpeedKPH  float64 `json:"speed_kph,omitempty"`
+	AltitudeM float64 `json:"altitude_m,omitempty"`
+	Beacons   int     `json:"beacons,omitempty"`
+	conn      *mqttConn
 }
 
 var (
@@ -110,6 +122,93 @@ func boundedTelemetryString(value string, max int) string {
 		return value[:max]
 	}
 	return value
+}
+
+const (
+	deviceTypeIGate   = "igate"
+	deviceTypeTracker = "tracker"
+)
+
+// telemetryNumber returns a finite number within [min, max] for key.
+func telemetryNumber(tel map[string]interface{}, key string, min, max float64) (float64, bool) {
+	v, ok := tel[key].(float64)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < min || v > max {
+		return 0, false
+	}
+	return v, true
+}
+
+// telemetryDeviceType returns the type implied by a telemetry message, or ""
+// when the message does not say. Deployed tracker firmware sends no
+// device_type, so it is recognised by the keys only trackers report.
+func telemetryDeviceType(tel map[string]interface{}) string {
+	if v, _ := tel["device_type"].(string); v == deviceTypeIGate || v == deviceTypeTracker {
+		return v
+	}
+	for _, key := range []string{"gps_fix", "beacons", "batt_pct"} {
+		if _, ok := tel[key]; !ok {
+			return ""
+		}
+	}
+	return deviceTypeTracker
+}
+
+// applyTelemetryPosition reads latitude/longitude, falling back to the tracker
+// names lat/lon. The canonical names win. Aliases are accepted only as a valid
+// pair, and are ignored without a GPS fix so the last position is retained.
+func applyTelemetryPosition(d *IGateDevice, tel map[string]interface{}) {
+	latitude, hasLatitude := tel["latitude"].(float64)
+	longitude, hasLongitude := tel["longitude"].(float64)
+	if hasLatitude {
+		d.Latitude = latitude
+	}
+	if hasLongitude {
+		d.Longitude = longitude
+	}
+	if hasLatitude || hasLongitude {
+		return
+	}
+	if fix, ok := tel["gps_fix"].(bool); ok && !fix {
+		return
+	}
+	lat, latOK := telemetryNumber(tel, "lat", -90, 90)
+	lon, lonOK := telemetryNumber(tel, "lon", -180, 180)
+	if !latOK || !lonOK {
+		return
+	}
+	d.Latitude, d.Longitude = lat, lon
+	if _, ok := tel["position_source"].(string); !ok {
+		d.PositionSource = "GPS"
+	}
+}
+
+// applyTrackerTelemetry stores the fields that only trackers report.
+func applyTrackerTelemetry(d *IGateDevice, tel map[string]interface{}) {
+	if v := telemetryDeviceType(tel); v != "" {
+		d.DeviceType = v
+	} else if d.DeviceType == "" {
+		d.DeviceType = deviceTypeIGate
+	}
+	if v, ok := telemetryNumber(tel, "batt_pct", 0, 100); ok {
+		d.BatteryPct = int(v)
+	}
+	if v, ok := telemetryNumber(tel, "sats", 0, 255); ok {
+		d.Satellites = int(v)
+	}
+	if v, ok := tel["gps_fix"].(bool); ok {
+		d.GPSFix = &v
+	}
+	if v, ok := telemetryNumber(tel, "speed_kph", 0, 100000); ok {
+		d.SpeedKPH = v
+	}
+	if v, ok := telemetryNumber(tel, "alt", -1000, 100000); ok {
+		if fix, reported := tel["gps_fix"].(bool); !reported || fix {
+			d.AltitudeM = v
+		}
+	}
+	if v, ok := telemetryNumber(tel, "beacons", 0, math.MaxInt32); ok {
+		d.Beacons = int(v)
+	}
 }
 
 func markIGateOffline(key string, closing *mqttConn) bool {
@@ -471,6 +570,9 @@ func handleMQTTClient(conn net.Conn) {
 	d.DeviceCall = deviceCall
 	d.OwnerCall = ownerCall
 	d.MemberID = memberID
+	if d.DeviceType == "" {
+		d.DeviceType = deviceTypeIGate
+	}
 	d.Online = true
 	d.LastSeen = time.Now().Unix()
 	d.conn = mc
@@ -706,6 +808,8 @@ func (mc *mqttConn) mqttHandleTelemetry(payload string) {
 	}
 	if v, ok := tel["batt"].(float64); ok {
 		d.Battery = v
+	} else if v, ok := tel["batt_v"].(float64); ok {
+		d.Battery = v
 	}
 	if v, ok := tel["fw"].(string); ok {
 		d.FW = v
@@ -726,12 +830,7 @@ func (mc *mqttConn) mqttHandleTelemetry(payload string) {
 	if v, ok := tel["mqtt_state"].(float64); ok {
 		d.MQTTState = int(v)
 	}
-	if v, ok := tel["latitude"].(float64); ok {
-		d.Latitude = v
-	}
-	if v, ok := tel["longitude"].(float64); ok {
-		d.Longitude = v
-	}
+	applyTelemetryPosition(d, tel)
 	if v, ok := tel["position_source"].(string); ok {
 		d.PositionSource = boundedTelemetryString(v, 20)
 	}
@@ -786,6 +885,7 @@ func (mc *mqttConn) mqttHandleTelemetry(payload string) {
 	if v, ok := tel["tx_power"].(float64); ok {
 		d.TXPower = int(v)
 	}
+	applyTrackerTelemetry(d, tel)
 	memberID := d.MemberID
 	deviceCall := d.DeviceCall
 	uptime := d.Uptime
