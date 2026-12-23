@@ -81,7 +81,7 @@ bool MQTT_Utils::connect() {
 
 void MQTT_Utils::publishTelemetry() {
     if (!pubSub.connected()) return;
-    StaticJsonDocument<256> doc;
+    JsonDocument doc;
     doc["fw"]        = FW_VERSION;
     doc["uptime"]    = millis() / 1000;
     doc["heap"]      = ESP.getFreeHeap();
@@ -97,10 +97,37 @@ void MQTT_Utils::publishTelemetry() {
         doc["lat"] = GPS_Utils::lat();
         doc["lon"] = GPS_Utils::lon();
         doc["alt"] = GPS_Utils::altM();
+        doc["latitude"]        = GPS_Utils::lat();
+        doc["longitude"]       = GPS_Utils::lon();
+        doc["position_source"] = "GPS";
     }
-    char buf[256];
-    serializeJson(doc, buf);
-    pubSub.publish((baseTopic() + "/telemetry").c_str(), buf);
+
+    // Device description for the aprsnet.uk website. The keys above are
+    // kept unchanged for older servers.
+    doc["device_type"]       = "tracker";
+    doc["board"]             = "LilyGO T-Deck Plus";
+    doc["batt"]              = Display_Utils::batteryVolts();
+    doc["wifi_rssi"]         = WiFi.RSSI();
+    doc["local_ip"]          = WiFi.localIP().toString();
+    doc["mqtt_state"]        = "connected";
+    doc["region_profile"]    = Config.region.profileId;
+    doc["profile_confirmed"] = Config.region.txConfirmed;
+    // MHz float to whole Hz, rounded to 100 Hz to remove float error
+    const long freqHz = lround(Config.lora.freq * 10000.0) * 100;
+    doc["rx_frequency"]      = freqHz;
+    doc["tx_frequency"]      = freqHz;
+    doc["spreading_factor"]  = Config.lora.sf;
+    doc["bandwidth"]         = lround(Config.lora.bw * 1000.0);
+    doc["coding_rate"]       = Config.lora.cr;
+    doc["tx_power"]          = Config.lora.txPower;
+    doc["aprs_server"]       = Config.region.aprsIsServer;
+
+    String payload;
+    serializeJson(doc, payload);
+    if (!pubSub.publish((baseTopic() + "/telemetry").c_str(), payload.c_str())) {
+        Serial.printf("MQTT: telemetry publish failed (%u bytes)\n",
+                      (unsigned)payload.length());
+    }
 }
 
 // Send a message to another station via the aprsnet.uk server (store-and-forward).
