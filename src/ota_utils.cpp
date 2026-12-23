@@ -9,6 +9,7 @@
 
 static const char* GITHUB_REPO    = "2E0LXY/2E0LXY-LoRa-APRS-Tracker";
 static const char* CURRENT_VER    = FW_VERSION;
+static const char* OTA_ASSET      = "2E0LXY-TDeck-Plus-firmware.bin";
 static uint32_t   lastCheckMs     = 0;
 static bool       firstLoopSeen   = false;   // see OTA_Utils::loop() below
 static const uint32_t CHECK_INTERVAL = 6UL * 3600UL * 1000UL; // 6 hours
@@ -58,16 +59,20 @@ void OTA_Utils::checkAndUpdate(bool force) {
     Serial.printf("OTA: running=%s latest=%s\n", CURRENT_VER, tag.c_str());
     if (!force && !compareVersions(CURRENT_VER, tag)) return;
 
-    // Find the firmware binary asset
+    // Find the app image asset. Exact name only: releases also carry the
+    // merged full-flash image, which must never be written by OTA.
     String binUrl;
     for (auto asset : doc["assets"].as<JsonArray>()) {
         String name = asset["name"] | "";
-        if (name.endsWith(".bin")) {
+        if (name == OTA_ASSET) {
             binUrl = asset["browser_download_url"] | "";
             break;
         }
     }
-    if (binUrl.isEmpty()) return;
+    if (binUrl.isEmpty()) {
+        Serial.printf("OTA: release has no %s asset\n", OTA_ASSET);
+        return;
+    }
 
     Serial.println("OTA: downloading " + binUrl);
 
@@ -90,6 +95,13 @@ void OTA_Utils::checkAndUpdate(bool force) {
 
     size_t written = Update.writeStream(*stream);
     dlHttp.end();
+
+    if (totalSize > 0 && written != (size_t)totalSize) {
+        Serial.printf("OTA: short write %u of %d bytes: %s\n",
+                      (unsigned)written, totalSize, Update.errorString());
+        Update.abort();
+        return;
+    }
 
     if (Update.end() && Update.isFinished()) {
         Serial.println("OTA: complete — rebooting");
