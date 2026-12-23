@@ -30,11 +30,14 @@ Standalone firmware for the **LilyGO T-Deck Plus** ESP32-S3 field terminal.
 ## Quick Start
 
 ### Flash (pre-built)
-Download `2E0LXY-TDeck-Plus-firmware.bin` from [Releases](../../releases/latest) and flash:
+Download `2E0LXY-TDeck-Plus-full-flash.bin` from [Releases](../../releases/latest) and flash:
 ```bash
 esptool.py --chip esp32s3 --port /dev/ttyUSB0 --baud 921600 \
-  write_flash 0x0 2E0LXY-TDeck-Plus-firmware.bin
+  write_flash 0x0 2E0LXY-TDeck-Plus-full-flash.bin
 ```
+
+Or use the web flasher on [aprsnet.uk](https://aprsnet.uk).
+`2E0LXY-TDeck-Plus-firmware.bin` is the app image for OTA updates; do not write it at 0x0.
 
 ### Build from source
 ```bash

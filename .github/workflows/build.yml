@@ -86,6 +86,8 @@ jobs:
             ### Flash
             ```
             esptool.py --chip esp32s3 --port /dev/ttyUSB0 \
-              --baud 921600 write_flash 0x0 2E0LXY-TDeck-Plus-firmware.bin
+              --baud 921600 write_flash 0x0 2E0LXY-TDeck-Plus-full-flash.bin
             ```
-            Or use the [2E0LXY web installer](https://2e0lxy.github.io/2E0LXY-LoRa-APRS-Tracker/)
+            Or use the web flasher on [aprsnet.uk](https://aprsnet.uk).
+
+            `2E0LXY-TDeck-Plus-firmware.bin` is the app image for OTA updates; do not write it at 0x0.
