@@ -109,7 +109,7 @@ void MQTT_Utils::publishTelemetry() {
     doc["batt"]              = Display_Utils::batteryVolts();
     doc["wifi_rssi"]         = WiFi.RSSI();
     doc["local_ip"]          = WiFi.localIP().toString();
-    doc["mqtt_state"]        = "connected";
+    doc["mqtt_state"]        = pubSub.state();   // 0 = connected
     doc["region_profile"]    = Config.region.profileId;
     doc["profile_confirmed"] = Config.region.txConfirmed;
     // MHz float to whole Hz, rounded to 100 Hz to remove float error
