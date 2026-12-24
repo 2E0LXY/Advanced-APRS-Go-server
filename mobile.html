@@ -198,5 +198,24 @@
 </div>
 <script src="/symbols/aprs-symbols.js?v=20261017"></script>
 <script src="/mobile-app.js"></script>
+<script id="aprs-first-party-v1">
+(()=>{'use strict';
+ if(window.top!==window.self||!['aprsnet.uk','www.aprsnet.uk'].includes(location.hostname)||!['/','/index.html','/mobile'].includes(location.pathname))return;
+ const key='aprs-website-statistics-v1';let off=false;
+ try{off=localStorage.getItem(key)==='off';}catch(e){off=true;}
+ if(off||document.visibilityState==='prerender')return;
+ fetch('https://www.2e0lxy.uk/_stats/page-view',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',keepalive:true,referrerPolicy:'no-referrer'}).catch(()=>{});
+ if(location.pathname==='/mobile')return;
+ const id='G-5GT07HWXCH';window.dataLayer=window.dataLayer||[];
+ function gtag(){window.dataLayer.push(arguments);}
+ gtag('consent','default',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
+ gtag('js',new Date());
+ const page={page_location:location.origin+'/',page_referrer:'',page_title:'APRS Net'};
+ gtag('config',id,{...page,send_page_view:false,allow_google_signals:false,allow_ad_personalization_signals:false});
+ gtag('event','page_view',page);
+ const tag=document.createElement('script');tag.async=true;tag.referrerPolicy='no-referrer';tag.src='https://www.googletagmanager.com/gtag/js?id='+id;document.head.append(tag);
+})();
+</script>
+<a href="/privacy#website-statistics" style="position:fixed;bottom:3px;left:8px;z-index:1000;background:#0b1526;color:#dbeafe;padding:3px 6px;border-radius:4px;font:11px system-ui,sans-serif;text-decoration:underline">Website statistics &amp; privacy</a>
 </body>
 </html>
