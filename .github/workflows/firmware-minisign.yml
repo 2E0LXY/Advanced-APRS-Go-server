@@ -1,13 +1,13 @@
-name: minisign
+name: Firmware - minisign
 
-# Signs every release asset that lacks a .minisig and uploads the signature.
-# Needs repo secrets MINISIGN_KEY (secret key file contents) and MINISIGN_PASSWORD.
-# No-op until MINISIGN_KEY is set. The schedule covers releases created by
-# GITHUB_TOKEN, which do not fire the "release" event.
+# Signs every firmware release asset that lacks a .minisig and uploads the
+# signature. Needs repo secrets MINISIGN_KEY (secret key file contents) and
+# MINISIGN_PASSWORD. No-op until both are set. Called after each firmware
+# publish; the schedule catches anything that was missed. The server's own
+# releases are not touched.
 
 on:
-  release:
-    types: [published]
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '17 */6 * * *'
@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: minisign
+  group: firmware-minisign
   cancel-in-progress: false
 
 jobs:
@@ -30,9 +30,9 @@ jobs:
       - name: Check configuration
         id: cfg
         run: |
-          if [ -z "$MINISIGN_KEY" ]; then
+          if [ -z "$MINISIGN_KEY" ] || [ -z "$MINISIGN_PASSWORD" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::MINISIGN_KEY not set; skipping"
+            echo "::notice::MINISIGN_KEY / MINISIGN_PASSWORD not set; skipping"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
@@ -49,16 +49,28 @@ jobs:
           umask 077
           key="$RUNNER_TEMP/minisign.key"
           printf '%s\n' "$MINISIGN_KEY" > "$key"
-          trap 'rm -f "$key"' EXIT
-          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 5 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName'); do
+          trap 'rm -f "${key:?}"' EXIT
+          asset_id() {
+            gh release view "$1" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$2\") | .id"
+          }
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft | not) | .tagName' |
+            grep -E '^(firmware-latest|(tracker|igate)-v[0-9.]+)$' || true)
+          for tag in $tags; do
             names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
             work=$(mktemp -d)
             while IFS= read -r name; do
               [ -z "$name" ] && continue
               case "$name" in *.minisig) continue ;; esac
               grep -Fxq "$name.minisig" <<<"$names" && continue
+              before=$(asset_id "$tag" "$name")
               gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$work" --clobber
               printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m "$work/$name" -t "repo=$GITHUB_REPOSITORY tag=$tag file=$name"
-              gh release upload "$tag" "$work/$name.minisig" --repo "$GITHUB_REPOSITORY"
+              gh release upload "$tag" "$work/$name.minisig" --repo "$GITHUB_REPOSITORY" --clobber
+              # firmware-latest is replaced in place: drop a signature that
+              # no longer matches. The next run signs the new file.
+              if [ "$(asset_id "$tag" "$name")" != "$before" ]; then
+                gh release delete-asset "$tag" "$name.minisig" --repo "$GITHUB_REPOSITORY" --yes
+              fi
             done <<<"$names"
           done

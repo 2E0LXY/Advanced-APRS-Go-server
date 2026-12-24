@@ -3,6 +3,11 @@ name: Deploy to theloxleys
 on:
   push:
     branches: [main]
+    # Firmware is built and released separately; do not restart the site for it.
+    paths-ignore:
+      - 'firmware/**'
+      - '.github/workflows/firmware-*.yml'
+      - '.github/scripts/publish-firmware.sh'
   workflow_dispatch:
 
 # One deploy at a time; never cancel one that is mid-flight.
