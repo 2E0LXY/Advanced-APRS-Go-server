@@ -1,0 +1,991 @@
+// Custom scripts
+
+let currentSettings = null;
+
+const timezoneRules = {
+    "UTC": "UTC0",
+    "Europe/London": "GMT0BST,M3.5.0/1,M10.5.0/2",
+    "Europe/Central": "CET-1CEST,M3.5.0/2,M10.5.0/3",
+    "Europe/Eastern": "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "America/Eastern": "EST5EDT,M3.2.0/2,M11.1.0/2",
+    "America/Central": "CST6CDT,M3.2.0/2,M11.1.0/2",
+    "America/Mountain": "MST7MDT,M3.2.0/2,M11.1.0/2",
+    "America/Pacific": "PST8PDT,M3.2.0/2,M11.1.0/2",
+    "Australia/Sydney": "AEST-10AEDT,M10.1.0/2,M4.1.0/3",
+    "Pacific/Auckland": "NZST-12NZDT,M9.5.0/2,M4.1.0/3",
+    "Asia/Tokyo": "JST-9"
+};
+
+const regionalProfiles = {
+    uk: {
+        countryCode: "GB", hardwareBand: "433",
+        rxFreq: 439912500, txFreq: 439912500,
+        aprsServer: "www.aprsnet.uk", timezone: "Europe/London",
+        distanceUnit: "mi", altitudeUnit: "m", speedUnit: "mph", temperatureUnit: "c",
+        beaconPath: "WIDE1-1"
+    },
+    iaru1: {
+        countryCode: "", hardwareBand: "433",
+        rxFreq: 433775000, txFreq: 433775000,
+        aprsServer: "rotate.aprs2.net", timezone: "Europe/Central",
+        distanceUnit: "km", altitudeUnit: "m", speedUnit: "kmh", temperatureUnit: "c",
+        beaconPath: ""
+    }
+};
+
+const featureHelp = {
+    "callsign": "Your licensed amateur-radio callsign and SSID, used to identify this station on RF and APRS-IS.",
+    "tacticalCallsign": "Optional short on-air identity; leave blank to use the main callsign everywhere.",
+    "beacon.comment": "Short station description appended to position beacons.",
+    "beacon.path": "RF digipeater path used by this station's own LoRa APRS beacons.",
+    "beacon.symbol": "The APRS map symbol that represents this iGate or digipeater.",
+    "beacon.latitude": "Fallback latitude used only when live GPS positioning is disabled.",
+    "beacon.longitude": "Fallback longitude used only when live GPS positioning is disabled.",
+    "startupDelay": "Waits after boot so the router has time to start before this device connects.",
+    "aprs_is.active": "Connects to APRS-IS to gate valid LoRa APRS packets onto the worldwide APRS network.",
+    "aprs_is.messagesToRF": "Allows addressed APRS-IS messages to be transmitted onto RF when routing rules permit.",
+    "aprs_is.objectsToRF": "Allows selected APRS-IS objects to be transmitted onto RF; enable only when locally useful.",
+    "aprs_is.server": "Hostname of the APRS-IS server this iGate uses. The UK preset uses aprsnet.uk; other profiles use a regional APRS2 rotation endpoint.",
+    "aprs_is.filter": "Server-side APRS-IS traffic filter. m/100 keeps traffic local to roughly 100 km and protects the ESP32 from an unnecessary worldwide feed.",
+    "beacon.sendViaAPRSIS": "Publishes this station's position beacon directly to APRS-IS.",
+    "beacon.sendViaRF": "Transmits this station's position beacon over the LoRa radio.",
+    "beacon.interval": "Minutes between automatic station beacons; use a considerate interval to avoid channel congestion.",
+    "beacon.ambiguityLevel": "Reduces the precision of the public position when exact coordinates should not be advertised.",
+    "digi.mode": "Controls whether packets are repeated as a fill-in WIDE1 digipeater or a wider WIDE2 digipeater.",
+    "digi.ecoMode": "Reduces power use by limiting networking, display or awake time; some modes also limit web access.",
+    "digi.backupDigiMode": "Falls back to WIDE1 digipeating when Wi-Fi or APRS-IS is unavailable.",
+    "lora.rxActive": "Enables reception of LoRa APRS packets on the configured RX radio profile.",
+    "lora.txActive": "Enables all LoRa RF transmissions, including beacons and digipeated packets.",
+    "lora.rxFreq": "Receive frequency in hertz. It must match the selected regional profile and your locally coordinated LoRa APRS network.",
+    "lora.txFreq": "Transmit frequency in hertz and normally matches the local LoRa APRS channel plan.",
+    "lora.rxSpreadingFactor": "Higher spreading factors improve sensitivity and range but use more airtime.",
+    "lora.txSpreadingFactor": "Sets the airtime and robustness of transmitted packets; it must match receiving stations.",
+    "lora.rxSignalBandwidth": "Radio bandwidth used for received packets; it must match the network profile.",
+    "lora.power": "LoRa transmitter output power in dBm; use the minimum power that provides reliable local coverage.",
+    "display.alwaysOn": "Keeps the OLED lit continuously; disabling it reduces power use and OLED wear.",
+    "battery.monitorInternalVoltage": "Protects the battery by entering sleep when voltage falls below the configured threshold.",
+    "tnc.enableSerial": "Exposes received and transmitted AX.25 frames as KISS data over USB serial.",
+    "tnc.enableServer": "Provides a network KISS TNC service on TCP port 8001 for compatible APRS applications.",
+    "mqtt.active": "Publishes selected iGate data to an MQTT broker for home automation or monitoring.",
+    "webadmin.active": "Requires a username and password before the configuration interface can be opened.",
+    "remoteManagement.rfOnly": "Accepts authorised management commands only over RF, not through APRS-IS.",
+    "ntp.timezone": "Named timezone used to apply daylight-saving changes automatically.",
+    "ntp.gmtCorrection": "Used only with Custom fixed UTC offset. Named timezones handle daylight saving automatically."
+};
+
+function updateTimezoneFields() {
+    const timezone = document.getElementById("ntp.timezone");
+    const rule = document.getElementById("ntp.timezoneRule");
+    const fixedGroup = document.getElementById("fixed-offset-group");
+    if (!timezone || !rule || !fixedGroup) return;
+    const fixed = timezone.value === "Fixed offset";
+    fixedGroup.classList.toggle("d-none", !fixed);
+    if (!fixed) rule.value = timezoneRules[timezone.value] || "UTC0";
+    else rule.value = "";
+}
+
+function updateRegionalState() {
+    const profile = document.getElementById("regional.profile")?.value;
+    const confirmed = document.getElementById("regional.profileConfirmed")?.checked;
+    const state = document.getElementById("region-state");
+    if (!state) return;
+    state.className = "region-state " + (confirmed ? "is-good" : "is-warning");
+    state.textContent = confirmed
+        ? `Active profile: ${profile === "uk" ? "United Kingdom" : profile === "iaru1" ? "IARU Region 1 common" : "Custom / locally coordinated"}`
+        : "Regional profile must be reviewed before RF transmission";
+}
+
+function applyRegionalProfile() {
+    const profileName = document.getElementById("regional.profile").value;
+    const profile = regionalProfiles[profileName];
+    if (!profile) {
+        if (profileName === "custom") {
+            document.getElementById("regional.profileConfirmed").checked = true;
+            updateRegionalState();
+        }
+        return;
+    }
+    const setValue = (id, value) => {
+        const element = document.getElementById(id);
+        if (element) element.value = value;
+    };
+    setValue("regional.countryCode", profile.countryCode);
+    setValue("regional.hardwareBand", profile.hardwareBand);
+    setValue("regional.distanceUnit", profile.distanceUnit);
+    setValue("regional.altitudeUnit", profile.altitudeUnit);
+    setValue("regional.speedUnit", profile.speedUnit);
+    setValue("regional.temperatureUnit", profile.temperatureUnit);
+    setValue("lora.rxFreq", profile.rxFreq);
+    setValue("lora.txFreq", profile.txFreq);
+    document.getElementById("lora.rxActive").checked = true;
+    // A profile change can move the station to a different RF channel.
+    // Require a separate deliberate TX enable after the new values are saved.
+    document.getElementById("lora.txActive").checked = false;
+    setValue("lora.rxSpreadingFactor", 12);
+    setValue("lora.txSpreadingFactor", 12);
+    setValue("lora.rxCodingRate4", 5);
+    setValue("lora.txCodingRate4", 5);
+    setValue("lora.rxSignalBandwidth", 125000);
+    setValue("lora.txSignalBandwidth", 125000);
+    setValue("lora.power", 10);
+    setValue("aprs_is.server", profile.aprsServer);
+    setValue("aprs_is.port", 14580);
+    setValue("aprs_is.filter", "m/100");
+    setValue("beacon.path", profile.beaconPath);
+    setValue("ntp.timezone", profile.timezone);
+    setValue("ntp.gmtCorrection", 0);
+    document.getElementById("regional.profileConfirmed").checked = true;
+    updateTimezoneFields();
+    updateRegionalState();
+    showToast("Regional defaults applied. LoRa TX is off until you review, save and deliberately enable it.");
+}
+
+document.getElementById("apply-region-profile")?.addEventListener("click", applyRegionalProfile);
+document.getElementById("regional.profile")?.addEventListener("change", function () {
+    document.getElementById("regional.profileConfirmed").checked = false;
+    updateRegionalState();
+});
+document.getElementById("ntp.timezone")?.addEventListener("change", updateTimezoneFields);
+
+for (const [id, explanation] of Object.entries(featureHelp)) {
+    const control = document.getElementById(id);
+    if (!control) continue;
+    const helpAnchor =
+        control.closest(".input-group") ||
+        control.closest(".form-check") ||
+        control;
+    if (helpAnchor.nextElementSibling?.classList.contains("feature-help")) continue;
+    const help = document.createElement("div");
+    help.className = "feature-help";
+    help.textContent = explanation;
+    helpAnchor.insertAdjacentElement("afterend", help);
+}
+
+async function refreshDeviceTime() {
+    const value = document.getElementById("device-time-value");
+    const status = document.getElementById("device-time-status");
+    if (!value || !status) return;
+
+    try {
+        const response = await fetch("/time.json", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const clock = await response.json();
+        value.textContent = clock.dateTime;
+        status.textContent = clock.synchronized
+            ? `Synced with ${clock.server} · ${clock.timezone || `UTC offset ${clock.gmtCorrection} h`}`
+            : "Waiting for the first successful NTP update";
+        status.classList.toggle("is-synced", Boolean(clock.synchronized));
+    } catch {
+        value.textContent = "Clock unavailable";
+        status.textContent = "Could not read time from the iGate";
+        status.classList.remove("is-synced");
+    }
+}
+
+refreshDeviceTime();
+setInterval(refreshDeviceTime, 5000);
+
+const gpsValue = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+};
+
+const gpsNumber = (value, digits = 1, suffix = "") =>
+    Number.isFinite(Number(value)) ? `${Number(value).toFixed(digits)}${suffix}` : "—";
+
+async function refreshGPS() {
+    const state = document.getElementById("gps-primary-state");
+    const stateText = document.getElementById("gps-state-text");
+    if (!state || !stateText) return;
+
+    try {
+        const response = await fetch("/gps.json", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        state.className = "gps-primary-state";
+
+        if (!data.supported) {
+            state.classList.add("is-error");
+            stateText.textContent = "GPS hardware is not supported by this firmware target";
+            gpsValue("gps-hardware", "Not supported");
+        } else if (!data.enabled) {
+            state.classList.add("is-off");
+            stateText.textContent = "GPS receiver disabled";
+            gpsValue("gps-hardware", data.detected ? "Detected · disabled" : "Disabled");
+        } else if (!data.detected) {
+            state.classList.add("is-error");
+            stateText.textContent = data.baudScanning
+                ? "Searching for a valid GPS NMEA stream"
+                : "No GPS serial data detected";
+            gpsValue("gps-hardware", data.baudScanning ? "Scanning baud rates" : "Not detected");
+        } else if (!data.streamCurrent) {
+            state.classList.add("is-error");
+            stateText.textContent = "GPS data stream has stopped";
+            gpsValue("gps-hardware", "Detected · no current data");
+        } else if (!data.fixValid) {
+            state.classList.add("is-good");
+            stateText.textContent = "GPS detected · waiting for satellite fix";
+            gpsValue("gps-hardware", "Detected");
+        } else {
+            state.classList.add("is-good");
+            stateText.textContent = "GPS detected · valid position fix";
+            gpsValue("gps-hardware", "Detected and receiving");
+        }
+
+        gpsValue("gps-serial", data.supported
+            ? `UART RX GPIO ${data.rxPin} · TX GPIO ${data.txPin} · ${data.baud} baud · ${data.charactersProcessed ?? 0} characters`
+            : "No GPS UART compiled");
+        gpsValue("gps-fix", data.fixValid ? "Valid" : "No fix");
+        gpsValue("gps-fix-age", data.fixValid && data.locationAgeMs < 4294967295
+            ? `Updated ${(data.locationAgeMs / 1000).toFixed(1)} seconds ago`
+            : "Waiting for a valid position");
+        gpsValue("gps-satellites", data.satellites ?? "—");
+        gpsValue("gps-hdop", data.hdop ? gpsNumber(data.hdop, 2) : "—");
+        gpsValue("gps-latitude", data.fixValid ? gpsNumber(data.latitude, 6, "°") : "—");
+        gpsValue("gps-longitude", data.fixValid ? gpsNumber(data.longitude, 6, "°") : "—");
+        const altitudeFeet = currentSettings?.regional?.altitudeUnit === "ft";
+        const speedMph = currentSettings?.regional?.speedUnit === "mph";
+        gpsValue("gps-altitude", data.fixValid
+            ? gpsNumber(altitudeFeet ? data.altitudeMetres * 3.28084 : data.altitudeMetres, 1, altitudeFeet ? " ft" : " m")
+            : "—");
+        gpsValue("gps-speed", data.fixValid
+            ? gpsNumber(speedMph ? data.speedKmph * 0.621371 : data.speedKmph, 1, speedMph ? " mph" : " km/h")
+            : "—");
+        gpsValue("gps-course", data.fixValid ? gpsNumber(data.courseDegrees, 1, "°") : "—");
+        gpsValue("gps-utc", data.utc ?? "—");
+        gpsValue("gps-stream", data.seenSerialData
+            ? `Last serial byte ${data.lastByteAgeMs < 4294967295 ? `${(data.lastByteAgeMs / 1000).toFixed(1)} seconds ago` : "unknown"}`
+            : "No NMEA data received since boot");
+        gpsValue("gps-passed", data.sentencesPassed ?? "—");
+        gpsValue("gps-failed", data.sentencesFailed ?? "—");
+
+        document.getElementById("gps-fix")?.closest(".gps-stat")?.classList.toggle("is-good", Boolean(data.fixValid));
+        document.getElementById("gps-fix")?.closest(".gps-stat")?.classList.toggle("is-waiting", Boolean(data.enabled && !data.fixValid));
+        document.getElementById("gps-hardware")?.closest(".gps-stat")?.classList.toggle("is-good", Boolean(data.detected && data.streamCurrent));
+        document.getElementById("gps-hardware")?.closest(".gps-stat")?.classList.toggle("is-error", Boolean(data.enabled && (!data.detected || !data.streamCurrent)));
+    } catch {
+        state.className = "gps-primary-state is-error";
+        stateText.textContent = "Could not read GPS status";
+        gpsValue("gps-hardware", "Status unavailable");
+        gpsValue("gps-serial", "The iGate did not answer /gps.json");
+    }
+}
+
+refreshGPS();
+setInterval(refreshGPS, 2000);
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+}
+
+function backupSettings() {
+    const data =
+        "data:text/json;charset=utf-8," +
+        encodeURIComponent(JSON.stringify(currentSettings));
+    const a = document.createElement("a");
+    a.setAttribute("href", data);
+    a.setAttribute("download", "iGateConfigurationBackup.json");
+    a.click();
+}
+
+document.getElementById("backup").onclick = backupSettings;
+
+document.getElementById("restore").onclick = function (e) {
+    e.preventDefault();
+
+    document.querySelector("input[type=file]").click();
+};
+
+document.querySelector("input[type=file]").onchange = function () {
+    const files = document.querySelector("input[type=file]").files;
+
+    if (!files.length) return;
+
+    const file = files.item(0);
+
+    const reader = new FileReader();
+    reader.readAsText(file);
+    reader.onload = () => {
+        try {
+            const data = JSON.parse(reader.result);
+            loadSettings(data);
+        } catch (error) {
+            console.error(error);
+            alert("Invalid configuration backup");
+        }
+    };
+};
+
+function fetchSettings() {
+    fetch("/configuration.json")
+        .then((response) => response.json())
+        .then((settings) => {
+            loadSettings(settings);
+        })
+        .catch((err) => {
+            console.error(err);
+
+            alert(`Failed to load configuration`);
+        });
+}
+
+
+function loadSettings(settings) {
+    currentSettings = settings;
+    const regional = settings.regional || {};
+    document.getElementById("regional.profile").value = regional.profile || "unconfigured";
+    document.getElementById("regional.countryCode").value = regional.countryCode || "";
+    document.getElementById("regional.hardwareBand").value = regional.hardwareBand || "433";
+    document.getElementById("regional.distanceUnit").value = regional.distanceUnit || "km";
+    document.getElementById("regional.altitudeUnit").value = regional.altitudeUnit || "m";
+    document.getElementById("regional.speedUnit").value = regional.speedUnit || "kmh";
+    document.getElementById("regional.temperatureUnit").value = regional.temperatureUnit || "c";
+    document.getElementById("regional.profileConfirmed").checked = Boolean(regional.profileConfirmed);
+    // General
+    document.getElementById("callsign").value                           = settings.callsign;
+    document.getElementById("tacticalCallsign").value                   = settings.tacticalCallsign;
+    document.getElementById("beacon.comment").value                     = settings.beacon.comment;
+    document.getElementById("beacon.path").value                        = settings.beacon.path;
+    document.getElementById("beacon.symbol").value                      = settings.beacon.symbol;
+    document.getElementById("beacon.overlay").value                     = settings.beacon.overlay;
+    document.getElementById("personalNote").value                       = settings.personalNote;
+    document.getElementById("action.symbol").value                      = settings.beacon.overlay + settings.beacon.symbol;
+
+    document.querySelector(".list-networks").innerHTML                  = "";
+
+    // Networks
+    const wifiNetworks = settings.wifi.AP || [];
+    const networksContainer = document.querySelector(".list-networks");
+
+    let networkCount = 0;
+
+    wifiNetworks.forEach((network) => {
+        const networkElement = document.createElement("div");
+        networkElement.classList.add("row", "network", "border-bottom", "py-2");
+
+        // Increment the name, id, and for attributes
+        const attributeName = `wifi.AP.${networkCount}`;
+        networkElement.innerHTML = `
+                  <div class="form-floating col-5 px-1 mb-2">
+                    <input type="text" class="form-control form-control-sm" name="${attributeName}.ssid" id="${attributeName}.ssid" value="${escapeHtml(network.ssid)}">
+                    <label for="${attributeName}.ssid">SSID</label>
+                  </div>
+                  <div class="form-floating col-5 px-1 mb-2">
+                    <input type="password" class="form-control form-control-sm" name="${attributeName}.password" id="${attributeName}.password" value="${escapeHtml(network.password)}">
+                    <label for="${attributeName}.password">Passphrase</label>
+                  </div>
+                  <div class="col-2 d-flex align-items-center justify-content-end">
+                    <div class="btn-group" role="group">
+                      <button type="button" class="btn btn-sm btn-danger" title="Delete" onclick="return this.parentNode.parentNode.parentNode.remove();"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-trash3-fill" viewBox="0 0 16 16">
+              <path d="M11 1.5v1h3.5a.5.5 0 0 1 0 1h-.538l-.853 10.66A2 2 0 0 1 11.115 16h-6.23a2 2 0 0 1-1.994-1.84L2.038 3.5H1.5a.5.5 0 0 1 0-1H5v-1A1.5 1.5 0 0 1 6.5 0h3A1.5 1.5 0 0 1 11 1.5m-5 0v1h4v-1a.5.5 0 0 0-.5-.5h-3a.5.5 0 0 0-.5.5M4.5 5.029l.5 8.5a.5.5 0 1 0 .998-.06l-.5-8.5a.5.5 0 1 0-.998.06m6.53-.528a.5.5 0 0 0-.528.47l-.5 8.5a.5.5 0 0 0 .998.058l.5-8.5a.5.5 0 0 0-.47-.528M8 4.5a.5.5 0 0 0-.5.5v8.5a.5.5 0 0 0 1 0V5a.5.5 0 0 0-.5-.5"/>
+            </svg><span class="visually-hidden">Delete</span></button>
+                    </div>
+                  </div>
+                `;
+        networksContainer.appendChild(networkElement);
+        networkCount++;
+    });
+    document.getElementById("startupDelay").value                       = settings.startupDelay;
+
+    // APRS-IS
+    document.getElementById("aprs_is.active").checked                   = settings.aprs_is.active;
+    document.getElementById("aprs_is.messagesToRF").checked             = settings.aprs_is.messagesToRF;
+    document.getElementById("aprs_is.objectsToRF").checked              = settings.aprs_is.objectsToRF;
+    document.getElementById("aprs_is.server").value                     = settings.aprs_is.server;
+    document.getElementById("aprs_is.port").value                       = settings.aprs_is.port;
+    document.getElementById("aprs_is.filter").value                     = settings.aprs_is.filter;
+    document.getElementById("aprs_is.passcode").value                   = settings.aprs_is.passcode;
+    APRSISCheckbox.checked      = settings.aprs_is.active;
+    APRSISGateMessages.disabled = !APRSISCheckbox.checked;
+    APRSISGateObjects.disabled  = !APRSISCheckbox.checked;
+    APRSISServer.disabled       = !APRSISCheckbox.checked;
+    APRSISPort.disabled         = !APRSISCheckbox.checked;
+    APRSISPasscode.disabled     = !APRSISCheckbox.checked;
+    APRSISFilter.disabled       = !APRSISCheckbox.checked;
+
+    // Beacon
+    document.getElementById("beacon.latitude").value                    = settings.beacon.latitude;
+    document.getElementById("beacon.longitude").value                   = settings.beacon.longitude;
+    document.getElementById("beacon.interval").value                    = settings.beacon.interval;
+    document.getElementById("other.rememberStationTime").value          = settings.other.rememberStationTime;   
+    document.getElementById("beacon.sendViaAPRSIS").checked             = settings.beacon.sendViaAPRSIS;
+
+    document.getElementById("beacon.sendViaRF").checked                 = settings.beacon.sendViaRF;
+    document.getElementById("beacon.beaconFreq").value                  = settings.beacon.beaconFreq;
+    BeaconingViaRFCheckbox.checked  = settings.beacon.sendViaRF;
+    BeaconingFrequency.disabled     = !BeaconingViaRFCheckbox.checked;
+
+    document.getElementById("beacon.statusActive").checked              = settings.beacon.statusActive;
+    document.getElementById("beacon.statusPacket").value                = settings.beacon.statusPacket;
+    StatusCheckbox.checked  = settings.beacon.statusActive;
+    StatusPacket.disabled   = !StatusCheckbox.checked;
+
+    const gpsCheckbox = document.getElementById("beacon.gpsActive");
+    const gpsSupported = settings.features?.gps ?? true;
+    gpsCheckbox.checked = gpsSupported && settings.beacon.gpsActive;
+    gpsCheckbox.disabled = !gpsSupported;
+    gpsCheckbox.title = gpsSupported ? "" : "GPS is not supported by this firmware target";
+    document.getElementById("beacon.ambiguityLevel").value              = settings.beacon.ambiguityLevel;
+
+    // Black List
+    document.getElementById("blacklist").value                          = settings.blacklist;
+
+    // Digi
+    document.getElementById("digi.mode").value                          = settings.digi.mode;
+    document.getElementById("digi.ecoMode").value                       = settings.digi.ecoMode;
+    document.getElementById("digi.backupDigiMode").checked              = settings.digi.backupDigiMode;
+
+    // LoRa
+    document.getElementById("lora.rxActive").checked                    = settings.lora.rxActive;
+    document.getElementById("lora.rxFreq").value                        = settings.lora.rxFreq;
+    document.getElementById("lora.rxSpreadingFactor").value             = settings.lora.rxSpreadingFactor;
+    document.getElementById("lora.rxCodingRate4").value                 = settings.lora.rxCodingRate4;
+    document.getElementById("lora.rxSignalBandwidth").value             = settings.lora.rxSignalBandwidth;
+    document.getElementById("lora.txActive").checked                    = settings.lora.txActive;
+    document.getElementById("lora.txFreq").value                        = settings.lora.txFreq;
+    document.getElementById("lora.txSpreadingFactor").value             = settings.lora.txSpreadingFactor;
+    document.getElementById("lora.txCodingRate4").value                 = settings.lora.txCodingRate4;
+    document.getElementById("lora.txSignalBandwidth").value             = settings.lora.txSignalBandwidth;    
+    document.getElementById("lora.power").value                         = settings.lora.power;
+
+    // Display
+    document.getElementById("display.alwaysOn").checked                 = settings.display.alwaysOn;
+    document.getElementById("display.turn180").checked                  = settings.display.turn180;
+    document.getElementById("display.timeout").value                    = settings.display.timeout;
+    DisplayAlwaysOnCheckbox.checked = settings.display.alwaysOn;
+    DisplayTimeout.disabled         = DisplayAlwaysOnCheckbox.checked;
+
+    // BATTERY
+    document.getElementById("battery.sendInternalVoltage").checked      = settings.battery.sendInternalVoltage;
+    document.getElementById("battery.monitorInternalVoltage").checked   = settings.battery.monitorInternalVoltage;
+    document.getElementById("battery.internalSleepVoltage").value       = settings.battery.internalSleepVoltage.toFixed(1);
+    MonitorInternalVoltageCheckbox.checked  = settings.battery.monitorInternalVoltage;
+    MonitorInternalSleepVoltage.disabled    = !MonitorInternalVoltageCheckbox.checked;
+
+    document.getElementById("battery.sendExternalVoltage").checked      = settings.battery.sendExternalVoltage;
+    document.getElementById("battery.useExternalI2CSensor").checked     = settings.battery.useExternalI2CSensor;
+    document.getElementById("battery.externalVoltagePin").value         = settings.battery.externalVoltagePin;
+    document.getElementById("battery.voltageDividerR1").value           = settings.battery.voltageDividerR1.toFixed(1);
+    document.getElementById("battery.voltageDividerR2").value           = settings.battery.voltageDividerR2.toFixed(1);
+    SendExternalVoltageCheckbox.checked     = settings.battery.sendExternalVoltage;
+    UseExternalI2CSensorCheckbox.disabled   = !SendExternalVoltageCheckbox.checked;
+    ExternalVoltagePin.disabled             = !SendExternalVoltageCheckbox.checked || UseExternalI2CSensorCheckbox.checked;
+    ExternalVoltageDividerR1.disabled       = !SendExternalVoltageCheckbox.checked || UseExternalI2CSensorCheckbox.checked;
+    ExternalVoltageDividerR2.disabled       = !SendExternalVoltageCheckbox.checked || UseExternalI2CSensorCheckbox.checked;
+
+
+    document.getElementById("battery.monitorExternalVoltage").checked   = settings.battery.monitorExternalVoltage;
+    document.getElementById("battery.externalSleepVoltage").value       = settings.battery.externalSleepVoltage.toFixed(1);
+    MonitorExternalVoltageCheckbox.checked  = settings.battery.monitorExternalVoltage;
+    MonitorExternalSleepVoltage.disabled    = !MonitorExternalVoltageCheckbox.checked;
+
+    document.getElementById("battery.sendVoltageAsTelemetry").checked   = settings.battery.sendVoltageAsTelemetry;
+
+    // TELEMETRY WX SENSOR
+    document.getElementById("wxsensor.active").checked                  = settings.wxsensor.active;
+    document.getElementById("wxsensor.heightCorrection").value          = settings.wxsensor.heightCorrection;
+    document.getElementById("wxsensor.temperatureCorrection").value     = settings.wxsensor.temperatureCorrection.toFixed(1);
+    TelemetryCheckbox.checked           = settings.wxsensor.active;
+    TelemetryHeightCorrection.disabled  = !TelemetryCheckbox.checked;
+    TelemetryTempCorrection.disabled    = !TelemetryCheckbox.checked;
+    
+    // SYSLOG
+    document.getElementById("syslog.active").checked                    = settings.syslog.active;
+    document.getElementById("syslog.server").value                      = settings.syslog.server;
+    document.getElementById("syslog.port").value                        = settings.syslog.port;
+    document.getElementById("syslog.logBeaconOverTCPIP").checked        = settings.syslog.logBeaconOverTCPIP;
+    SyslogCheckbox.checked          = settings.syslog.active;
+    SyslogServer.disabled           = !SyslogCheckbox.checked;
+    SyslogPort.disabled             = !SyslogCheckbox.checked;
+    SyslogBeaconOverTCPIP.disabled  = !SyslogCheckbox.checked;
+    
+    // TNC
+    if (settings.tnc) {
+        document.getElementById("tnc.enableServer").checked             = settings.tnc.enableServer;
+        document.getElementById("tnc.enableSerial").checked             = settings.tnc.enableSerial;
+        document.getElementById("tnc.acceptOwn").checked                = settings.tnc.acceptOwn;
+        document.getElementById("tnc.aprsBridgeActive").checked         = settings.tnc.aprsBridgeActive;
+    }
+
+    // MQTT
+    document.getElementById("mqtt.active").checked                      = settings.mqtt.active;
+    document.getElementById("mqtt.server").value                        = settings.mqtt.server;
+    document.getElementById("mqtt.topic").value                         = settings.mqtt.topic;
+    document.getElementById("mqtt.username").value                      = settings.mqtt.username;
+    document.getElementById("mqtt.password").value                      = settings.mqtt.password;
+    document.getElementById("mqtt.port").value                          = settings.mqtt.port;
+    document.getElementById("mqtt.beaconOverMqtt").checked              = settings.mqtt.beaconOverMqtt;
+    MqttCheckbox.checked        = settings.mqtt.active;
+    MqttServer.disabled         = !MqttCheckbox.checked;
+    MqttTopic.disabled          = !MqttCheckbox.checked;
+    MqttUsername.disabled       = !MqttCheckbox.checked;
+    MqttPassword.disabled       = !MqttCheckbox.checked;
+    MqttPort.disabled           = !MqttCheckbox.checked;
+    MqttBeaconOverMqtt.disabled = !MqttCheckbox.checked;
+
+    // Reboot
+    document.getElementById("other.rebootMode").checked                 = settings.other.rebootMode;
+    document.getElementById("other.rebootModeTime").value               = settings.other.rebootModeTime;
+    RebootModeCheckbox.checked  = settings.other.rebootMode;
+    RebootModeTime.disabled     = !RebootModeCheckbox.checked;
+
+    // WiFi Auto AP
+    document.getElementById("wifi.autoAP.enabled").checked              = settings.wifi.autoAP.enabled;
+    document.getElementById("wifi.autoAP.password").value               = settings.wifi.autoAP.password;
+    document.getElementById("wifi.autoAP.timeout").value                = settings.wifi.autoAP.timeout;
+    toggleWiFiAutoAPFields();
+
+    // OTA
+    document.getElementById("ota.username").value                       = settings.ota.username;
+    document.getElementById("ota.password").value                       = settings.ota.password;
+
+    // Webadmin
+    document.getElementById("webadmin.active").checked                  = settings.webadmin.active;
+    document.getElementById("webadmin.username").value                  = settings.webadmin.username;
+    document.getElementById("webadmin.password").value                  = settings.webadmin.password;
+    WebadminCheckbox.checked    = settings.webadmin.active;
+    WebadminUsername.disabled   = !WebadminCheckbox.checked;
+    WebadminPassword.disabled   = !WebadminCheckbox.checked;
+
+    // Management over APRS
+    document.getElementById("remoteManagement.managers").value          = settings.remoteManagement.managers;
+    document.getElementById("remoteManagement.rfOnly").checked          = settings.remoteManagement.rfOnly;
+
+    // NTP
+    document.getElementById("ntp.server").value                         = settings.ntp.server;
+    document.getElementById("ntp.gmtCorrection").value                  = settings.ntp.gmtCorrection;
+    document.getElementById("ntp.timezone").value                       = settings.ntp.timezone || "Fixed offset";
+    document.getElementById("ntp.timezoneRule").value                   = settings.ntp.timezoneRule || "";
+
+    updateTimezoneFields();
+    updateRegionalState();
+    if (!regional.profileConfirmed) {
+        setTimeout(() => document.getElementById("regional-settings")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" }), 250);
+    }
+    updateImage();
+}
+
+function showToast(message) {
+    const el = document.querySelector('#toast');
+
+    el.querySelector('.toast-body').innerHTML = message;
+
+    (new bootstrap.Toast(el)).show();
+}
+
+document.getElementById('send-beacon').addEventListener('click', function (e) {
+    e.preventDefault();
+
+    fetch("/action?type=send-beacon", { method: "POST" });
+
+    showToast("Your beacon will be sent in a moment. <br> <u>This action will be ignored if you have APRSIS and LoRa TX disabled!</u>");
+});
+
+document.getElementById('reboot').addEventListener('click', function (e) {
+    e.preventDefault();
+
+    fetch("/action?type=reboot", { method: "POST" });
+
+    showToast("Your device will be rebooted in a while");
+});
+
+function updateImage() {
+    const value = document.getElementById("beacon.overlay").value + document.getElementById("beacon.symbol").value;
+
+    const image = document.querySelector("img");
+
+    switch (value) {
+        case "L&":
+            image.src =
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAYAAAA5ZDbSAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAQ6SURBVHgB7d0/axRBGMfx50IMWPoKkpA02gUsLfZdqOCLOPBFWAliHbCUVNpaxQNrIY0WVjZaJlUsIsZ5uDu9bGb/zMwzs/PM/L7wIG4Ocflwl7ndvVsihBBCmTajunpk5uHG33+aOSGkvhdmLs1cW+bKzDEhle2a+UZ22Pacrx6PlMRYXc/arrkkIKvIBxfISgrBBXLmSeACOdMkcYGcWTFwgZxJMXGBPHEpcIE8USlxgSzcbGD2KD0ukIXKGRfIAuWOC+TANOACOSAtuEAemQ10a2P2KV9cIA+0ZZltMzurOaT8cYHcUx+wJlwgd9QFrBEXyJZswAekFxfIrdq4GhZUQO7Itlq+QzoXVEC21AdcIm51yF3AJeNWhWwDLmFBBeRVmg4/Atmj2nGLR/bCbZrm2qWx/+7Ekwx5i9LGO/XFzF2qO97/r5QAOSUwcG+WBDkVMHDtRUdOAcz/ed4J4NqLihwbGLjjioYcExi4bkVBjgUMXL/EkWMAAzcsUWRpYODKJIYsCQxc2USQpYCBG6dgZAlg4MYtCDkUGLhp8kYOAQZu2ryQfYGT4S7PAKJVzsg+wEmfubNZbd+XOpgTsiswXpbzaDSyCzBw82oU8lhg4ObZIPIYYODmXS/yEDBwdcQ+72w/6AMGrq6OaHnLghv1AQNXX6/bG7qAPxNwNbbf3mAD5qf5EaEisgG/IVRMNuA9QsVkA94mpLWP7Q2pP5uE4vayvQHA5bQw86m90Qb8i5C22Kyx/cAG/IGQphj3ftcPbcBzM78JaWiN+73rATZgfvAzWn4SHeXbIC7Xtcg6MfOUgJxro3C5vlU0kPNsNC439DYJyHnlhMuNeR8M5DxyxuXGHugA8rR54XIuR7KAPE3euJzroUogpy0Il/M5Fg3kNAXjcr4nG4AcNxFcLuTc78nqz7e0/A7KLDo9PbV+nkn6Q2xnZ2c0n88pQmK4XOjJ/eyQm6YhxYnichLng/FyLZM4Lid1wh/IYUXB5SSv6ACyX9FwOelLdoDsVlRcLsY1WUAeV3RcLtZFd0Duj3EfUGRcLuZVlUC2lwyXi32Re/D75IuLC1osFtYDFXxAo73dts21MV/8wgc6PEqKm7LHZv5QnndASTV8p5U9unl7oaJ6QvUi23CLA+YdqhGZcQ/Jfmu/olrvVE3Ia9wdqgB4sxp+JzPuPv2/+XV1lYzcxq32Q34lvlzbcKsF5h0vCZlxD+g2btXApSCvF1TbBOB/ba4oNSOvn7lr3KpWzC5pXHgVf4RKOk3P5CqOUEmn5eW6CxfAA2n4ndyHC+AR5YwMXOFyWngx7i4h8XJABm7kpkQGbqKmQAZu4lIiA3eiUiADd+JiIgM3k2IgAzezJJGBm2kSyMDNvBBk4CrJBxm4ynJB/kHAVRnf3OucumGvzBxTBZV+eouhn5u5t7HtvZlXhBBCCCEUsb+qGDWF0d8l5AAAAABJRU5ErkJggg==";
+            break;
+        case "L#":
+            image.src =
+                "data:image/png;base64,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";
+            break;
+        case "L_":
+            image.src =
+                "data:image/png;base64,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";
+            break;
+        case "La":
+            image.src =
+                "data:image/png;base64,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";
+            break;
+    }
+}
+
+// Beaconing Switches
+const BeaconingViaRFCheckbox    = document.querySelector('input[name="beacon.sendViaRF"]');
+const BeaconingFrequency        = document.querySelector('select[name="beacon.beaconFreq"]');
+BeaconingViaRFCheckbox.addEventListener("change", function() {
+    BeaconingFrequency.disabled = !this.checked;
+});
+
+// Status Switch
+const StatusCheckbox            = document.querySelector('input[name="beacon.statusActive"]');
+const StatusPacket              = document.querySelector('input[name="beacon.statusPacket"]');
+StatusCheckbox.addEventListener("change", function() {
+    StatusPacket.disabled       = !this.checked;
+});
+
+// APRS-IS Switches
+const APRSISCheckbox            = document.querySelector('input[name="aprs_is.active"]');
+const APRSISGateMessages        = document.querySelector('input[name="aprs_is.messagesToRF"]');
+const APRSISGateObjects         = document.querySelector('input[name="aprs_is.objectsToRF"]');
+const APRSISServer              = document.querySelector('input[name="aprs_is.server"]');
+const APRSISPort                = document.querySelector('input[name="aprs_is.port"]');
+const APRSISPasscode            = document.querySelector('input[name="aprs_is.passcode"]');
+const APRSISFilter              = document.querySelector('input[name="aprs_is.filter"]');
+APRSISCheckbox.addEventListener("change", function() {
+    APRSISGateMessages.disabled = !this.checked;
+    APRSISGateObjects.disabled  = !this.checked;
+    APRSISServer.disabled       = !this.checked;
+    APRSISPort.disabled         = !this.checked;
+    APRSISPasscode.disabled     = !this.checked;
+    APRSISFilter.disabled       = !this.checked;
+});
+
+// Display Switches
+const DisplayAlwaysOnCheckbox   = document.querySelector('input[name="display.alwaysOn"]');
+const DisplayTimeout            = document.querySelector('input[name="display.timeout"]');
+DisplayAlwaysOnCheckbox.addEventListener("change", function () {
+    DisplayTimeout.disabled     = this.checked;
+});
+
+// Battery Switches
+const MonitorInternalVoltageCheckbox        = document.querySelector('input[name="battery.monitorInternalVoltage"]');
+const MonitorInternalSleepVoltage           = document.querySelector('input[name="battery.internalSleepVoltage"]');
+MonitorInternalVoltageCheckbox.addEventListener("change", function () {
+    MonitorInternalSleepVoltage.disabled    = !this.checked;
+});
+const MonitorExternalVoltageCheckbox        = document.querySelector('input[name="battery.monitorExternalVoltage"]');
+const MonitorExternalSleepVoltage           = document.querySelector('input[name="battery.externalSleepVoltage"]');
+MonitorExternalVoltageCheckbox.addEventListener("change", function () {
+    MonitorExternalSleepVoltage.disabled    = !this.checked;
+});
+const SendExternalVoltageCheckbox           = document.querySelector('input[name="battery.sendExternalVoltage"]');
+const UseExternalI2CSensorCheckbox          = document.querySelector('input[name="battery.useExternalI2CSensor"]');
+const ExternalVoltagePin                    = document.querySelector('input[name="battery.externalVoltagePin"]');
+const ExternalVoltageDividerR1              = document.querySelector('input[name="battery.voltageDividerR1"]');
+const ExternalVoltageDividerR2              = document.querySelector('input[name="battery.voltageDividerR2"]');
+SendExternalVoltageCheckbox.addEventListener("change", function () {
+    UseExternalI2CSensorCheckbox.disabled   = !this.checked;
+    ExternalVoltagePin.disabled             = !this.checked || UseExternalI2CSensorCheckbox.checked;
+    ExternalVoltageDividerR1.disabled       = !this.checked || UseExternalI2CSensorCheckbox.checked;
+    ExternalVoltageDividerR2.disabled       = !this.checked || UseExternalI2CSensorCheckbox.checked;
+});
+
+UseExternalI2CSensorCheckbox.addEventListener("change", function () {
+    ExternalVoltagePin.disabled             = this.checked;
+    ExternalVoltageDividerR1.disabled       = this.checked;
+    ExternalVoltageDividerR2.disabled       = this.checked;
+});
+
+// Telemetry Switches
+const TelemetryCheckbox                 = document.querySelector('input[name="wxsensor.active"]');
+const TelemetryHeightCorrection         = document.querySelector('input[name="wxsensor.heightCorrection"]');
+const TelemetryTempCorrection           = document.querySelector('input[name="wxsensor.temperatureCorrection"]');
+TelemetryCheckbox.addEventListener("change", function () {
+    TelemetryHeightCorrection.disabled  = !this.checked;
+    TelemetryTempCorrection.disabled    = !this.checked;
+});
+
+// Syslog Switches
+const SyslogCheckbox                = document.querySelector('input[name="syslog.active"]');
+const SyslogServer                  = document.querySelector('input[name="syslog.server"]');
+const SyslogPort                    = document.querySelector('input[name="syslog.port"]');
+const SyslogBeaconOverTCPIP         = document.querySelector('input[name="syslog.logBeaconOverTCPIP"]');
+SyslogCheckbox.addEventListener("change", function () {
+    SyslogServer.disabled           = !this.checked;
+    SyslogPort.disabled             = !this.checked;
+    SyslogBeaconOverTCPIP.disabled  = !this.checked
+});
+
+// MQTT Switches
+const MqttCheckbox              = document.querySelector('input[name="mqtt.active"]');
+const MqttServer                = document.querySelector('input[name="mqtt.server"]');
+const MqttTopic                 = document.querySelector('input[name="mqtt.topic"]');
+const MqttUsername              = document.querySelector('input[name="mqtt.username"]');
+const MqttPassword              = document.querySelector('input[name="mqtt.password"]');
+const MqttPort                  = document.querySelector('input[name="mqtt.port"]');
+const MqttBeaconOverMqtt        = document.querySelector('input[name="mqtt.beaconOverMqtt"]');
+MqttCheckbox.addEventListener("change", function () {
+    MqttServer.disabled         = !this.checked;
+    MqttTopic.disabled          = !this.checked;
+    MqttUsername.disabled       = !this.checked;
+    MqttPassword.disabled       = !this.checked;
+    MqttPort.disabled           = !this.checked;
+    MqttBeaconOverMqtt.disabled = !this.checked;
+});
+
+// Reboot Switches
+const RebootModeCheckbox        = document.querySelector('input[name="other.rebootMode"]');
+const RebootModeTime            = document.querySelector('input[name="other.rebootModeTime"]');
+RebootModeCheckbox.addEventListener("change", function() {
+    RebootModeTime.disabled     = !this.checked;
+});
+
+// Web Admin Switches
+const WebadminCheckbox          = document.querySelector('input[name="webadmin.active"]');
+const WebadminUsername          = document.querySelector('input[name="webadmin.username"]');
+const WebadminPassword          = document.querySelector('input[name="webadmin.password"]');
+WebadminCheckbox.addEventListener("change", function () {
+    WebadminUsername.disabled   = !this.checked;
+    WebadminPassword.disabled   = !this.checked;
+});
+
+// WiFi Auto AP Switches
+const WiFiAutoAPCheckbox             = document.querySelector('input[name="wifi.autoAP.enabled"]');
+WiFiAutoAPCheckbox.addEventListener("change", function () {
+    toggleWiFiAutoAPFields();
+});
+
+function toggleWiFiAutoAPFields() {
+    const isEnabled = WiFiAutoAPCheckbox.checked;
+    const autoAPConfig = document.getElementById('wifi-autoap-config');
+    if (autoAPConfig) autoAPConfig.style.display = isEnabled ? 'block' : 'none';
+}
+
+
+document.querySelector(".new button").addEventListener("click", function () {
+    const networksContainer = document.querySelector(".list-networks");
+
+    let networkCount = document.querySelectorAll(".network").length;
+
+    const networkElement = document.createElement("div");
+
+    networkElement.classList.add("row", "network", "border-bottom", "py-2");
+
+    // Increment the name, id, and for attributes
+    const attributeName = `wifi.AP.${networkCount}`;
+    networkElement.innerHTML = `
+                <div class="form-floating col-6 col-md-5 px-1 mb-2">
+                <input type="text" class="form-control form-control-sm" name="${attributeName}.ssid" id="${attributeName}.ssid" placeholder="" >
+                <label for="${attributeName}.ssid">SSID</label>
+                </div>
+                <div class="form-floating col-6 col-md-5 px-1 mb-2">
+                <input type="password" class="form-control form-control-sm" name="${attributeName}.password" id="${attributeName}.password" placeholder="">
+                <label for="${attributeName}.password">Passphrase</label>
+                </div>
+                <div class="col-4 col-md-2 d-flex align-items-center justify-content-end">
+                <div class="btn-group" role="group">
+                    <button type="button" class="btn btn-sm btn-danger" title="Delete" onclick="return this.parentNode.parentNode.parentNode.remove();"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-trash3-fill" viewBox="0 0 16 16">
+            <path d="M11 1.5v1h3.5a.5.5 0 0 1 0 1h-.538l-.853 10.66A2 2 0 0 1 11.115 16h-6.23a2 2 0 0 1-1.994-1.84L2.038 3.5H1.5a.5.5 0 0 1 0-1H5v-1A1.5 1.5 0 0 1 6.5 0h3A1.5 1.5 0 0 1 11 1.5m-5 0v1h4v-1a.5.5 0 0 0-.5-.5h-3a.5.5 0 0 0-.5.5M4.5 5.029l.5 8.5a.5.5 0 1 0 .998-.06l-.5-8.5a.5.5 0 1 0-.998.06m6.53-.528a.5.5 0 0 0-.528.47l-.5 8.5a.5.5 0 0 0 .998.058l.5-8.5a.5.5 0 0 0-.47-.528M8 4.5a.5.5 0 0 0-.5.5v8.5a.5.5 0 0 0 1 0V5a.5.5 0 0 0-.5-.5"/>
+        </svg><span class="visually-hidden">Delete</span></button>
+                </div>
+                </div>
+            `;
+    networksContainer.appendChild(networkElement);
+
+    networkCount++;
+
+    // Add the new network element to the end of the document
+    document.querySelector(".new").before(networkElement);
+});
+
+const wifiScanButton = document.getElementById("wifi-scan");
+const wifiScanStatus = document.getElementById("wifi-scan-status");
+const wifiScanResult = document.getElementById("wifi-scan-result");
+const wifiScanSelect = document.getElementById("wifi-scan-ssid");
+const wifiScanPassword = document.getElementById("wifi-scan-password");
+
+function updateScannedNetworkPasswordState() {
+    const option = wifiScanSelect.selectedOptions[0];
+    const isOpen = option?.dataset.secure === "false";
+    wifiScanPassword.disabled = isOpen;
+    wifiScanPassword.value = "";
+    wifiScanPassword.placeholder = isOpen ? "Open network" : "Wi-Fi password";
+}
+
+wifiScanButton.addEventListener("click", async function () {
+    wifiScanButton.disabled = true;
+    wifiScanStatus.textContent = "Scanning…";
+    wifiScanResult.classList.add("d-none");
+    try {
+        let networks;
+        for (let attempt = 0; attempt < 20; attempt++) {
+            const response = await fetch("/wifi-scan.json", { cache: "no-store" });
+            if (response.status === 202) {
+                await new Promise((resolve) => setTimeout(resolve, 750));
+                continue;
+            }
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            networks = await response.json();
+            break;
+        }
+        if (!networks) throw new Error("Wi-Fi scan timed out");
+        wifiScanSelect.replaceChildren();
+        networks.forEach((network) => {
+            const option = document.createElement("option");
+            option.value = network.ssid;
+            option.textContent = `${network.ssid} · ${network.rssi} dBm · ${network.secure ? "secured" : "open"}`;
+            option.dataset.secure = String(network.secure);
+            wifiScanSelect.appendChild(option);
+        });
+        if (networks.length) {
+            wifiScanStatus.textContent = `${networks.length} network${networks.length === 1 ? "" : "s"} found`;
+            wifiScanResult.classList.remove("d-none");
+            updateScannedNetworkPasswordState();
+        } else {
+            wifiScanStatus.textContent = "No networks found";
+        }
+    } catch (error) {
+        wifiScanStatus.textContent = "Scan failed";
+        console.error(error);
+    } finally {
+        wifiScanButton.disabled = false;
+    }
+});
+
+wifiScanSelect.addEventListener("change", updateScannedNetworkPasswordState);
+
+document.getElementById("wifi-scan-add").addEventListener("click", function () {
+    const ssid = wifiScanSelect.value;
+    if (!ssid) return;
+    const existing = [...document.querySelectorAll('.network input[name$=".ssid"]')]
+        .find((input) => input.value === ssid);
+    if (existing) {
+        const row = existing.closest(".network");
+        const password = row.querySelector('input[name$=".password"]');
+        if (!wifiScanPassword.disabled && wifiScanPassword.value) password.value = wifiScanPassword.value;
+        existing.focus();
+        wifiScanStatus.textContent = "Network already saved; password updated";
+        return;
+    }
+    document.querySelector(".new button").click();
+    const rows = document.querySelectorAll(".network");
+    const row = rows[rows.length - 1];
+    row.querySelector('input[name$=".ssid"]').value = ssid;
+    row.querySelector('input[name$=".password"]').value = wifiScanPassword.disabled ? "" : wifiScanPassword.value;
+    wifiScanStatus.textContent = "Network added — click Save to apply";
+    wifiScanPassword.value = "";
+});
+
+document
+    .getElementById("action.symbol")
+    .addEventListener("change", function () {
+        const value = document.getElementById("action.symbol").value;
+
+        document.getElementById("beacon.overlay").value = value[0];
+        document.getElementById("beacon.symbol").value = value[1];
+
+        updateImage();
+    });
+
+
+const form = document.querySelector("form");
+
+const saveModal = new bootstrap.Modal(document.getElementById("saveModal"), {
+    backdrop: "static",
+    keyboard: false,
+});
+
+const savedModal = new bootstrap.Modal(
+    document.getElementById("savedModal"),
+    {}
+);
+
+function checkConnection() {
+    const controller = new AbortController();
+
+    setTimeout(() => controller.abort(), 2000);
+
+    fetch("/status?_t=" + Date.now(), { signal: controller.signal })
+        .then(() => {
+            saveModal.hide();
+
+            savedModal.show();
+
+            setTimeout(function () {
+                savedModal.hide();
+            }, 3000);
+
+            fetchSettings();
+        })
+        .catch((err) => {
+            setTimeout(checkConnection, 0);
+        });
+}
+
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (document.getElementById("lora.txActive").checked &&
+        !document.getElementById("regional.profileConfirmed").checked) {
+        document.getElementById("regional-settings").scrollIntoView({ behavior: "smooth", block: "start" });
+        showToast("Review and apply a regional profile before enabling LoRa TX.");
+        return;
+    }
+    document.getElementById("wifi.APs").value =
+        document.querySelectorAll(".network").length;
+
+    try {
+        const response = await fetch(form.action, {
+            method: form.method,
+            body: new FormData(form),
+        });
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        saveModal.show();
+        setTimeout(checkConnection, 2000);
+    } catch (error) {
+        showToast(`Settings were not saved: ${escapeHtml(error.message)}`);
+    }
+});
+
+fetchSettings();
+
+function loadReceivedPackets(packets) {
+    if (Array.isArray(packets)) {
+        const container = document.querySelector("#received-packets tbody");
+        container.replaceChildren();
+
+        packets.forEach((packet) => {
+            const element = document.createElement("tr");
+
+            [packet.packetTime, packet.packet, packet.RSSI, packet.SNR].forEach((value) => {
+                const cell = document.createElement("td");
+                cell.textContent = value ?? "";
+                element.appendChild(cell);
+            });
+
+            container.appendChild(element);
+        });
+    }
+
+    setTimeout(fetchReceivedPackets, 15000);
+}
+
+function fetchReceivedPackets() {
+    fetch("/received-packets.json")
+    .then((response) => response.json())
+    .then((packets) => {
+        loadReceivedPackets(packets);
+    })
+    .catch((err) => {
+        console.error(err);
+
+        console.error(`Failed to load received packets`);
+    });
+}
+
+const receivedPacketsLink = document.querySelector('a[href="/received-packets"]');
+receivedPacketsLink.addEventListener('click', function (e) {
+    e.preventDefault();
+
+    document.getElementById('received-packets').classList.remove('d-none');
+    document.getElementById('configuration').classList.add('d-none');
+    
+    document.querySelector('button[type=submit]').remove();
+
+    fetchReceivedPackets();
+})
+
+if (window.location.pathname === "/received-packets") {
+    receivedPacketsLink.click();
+}

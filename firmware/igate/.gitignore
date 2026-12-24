@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+data_embed/*.gz
+design/
+*.log
+tmp/

@@ -1,0 +1,16 @@
+{
+  "name": "2E0LXY LoRa APRS iGate — Heltec V4",
+  "version": "1.3.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/2E0LXY-Heltec-V4-full-flash.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}
