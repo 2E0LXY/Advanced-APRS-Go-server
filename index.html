@@ -2156,9 +2156,9 @@ body { background: var(--bg-base); color: var(--text-base); }
           <p class="text-xs text-gray-400">"<b class="text-purple-300">LoRa Network</b>" overlay — OFF by default. Adds the lora-aprs.live overlay with iGates (📡 purple), Trackers (🛰 green) and signal-quality lines colour-coded by SNR: <span class="text-green-400">green</span> (>-3dB), <span class="text-yellow-400">yellow</span> (-3 to -12), <span class="text-orange-400">orange</span> (-12 to -18), <span class="text-red-400">red</span> (&lt;-18). Background fetch enriches APRS-IS LoRa stations with SNR/RSSI data when available — click any LoRa station to see signal details. Data from <a href="https://lora-aprs.live" target="_blank" class="text-blue-400 underline">lora-aprs.live</a>.</p>
         </div>
         <div class="bg-gray-900 rounded p-3">
-          <h4 class="font-bold text-white mb-1">&#x1F5A5; My LoRa iGate Devices</h4>
-          <p class="text-xs text-gray-400 mb-2">Member-private remote management for ESP32 LoRa APRS iGate devices running the <b class="text-purple-300">2E0LXY iGate firmware</b>. Found in <b class="text-white">Member Settings &rarr; &#x1F4E1; My LoRa APRS iGate Devices</b>. Devices connect via MQTT on port <b class="text-white">1883</b> using your member credentials.</p>
-          <p class="text-xs text-gray-400 mb-1"><b class="text-white">Device config</b> &mdash; add to igate_conf.json:</p>
+          <h4 class="font-bold text-white mb-1">&#x1F5A5; My LoRa APRS Devices</h4>
+          <p class="text-xs text-gray-400 mb-2">Member-private remote management for ESP32 LoRa APRS devices running the <b class="text-purple-300">2E0LXY tracker or iGate firmware</b>, listed under <b class="text-white">Trackers</b> and <b class="text-white">iGates</b>. Found in <b class="text-white">Member Settings &rarr; &#x1F4E1; My LoRa APRS Devices</b>. Devices connect via MQTT on port <b class="text-white">1883</b> using your member credentials.</p>
+          <p class="text-xs text-gray-400 mb-1"><b class="text-white">Device config</b> &mdash; for an iGate, add to igate_conf.json (trackers use the same server, port, topic, username and password in their own MQTT settings):</p>
           <div class="bg-gray-800 rounded p-2 mb-2 font-mono text-[10px] text-purple-300">
             mqtt.active = true<br>
             mqtt.server = 80.64.216.113<br>
@@ -2167,7 +2167,7 @@ body { background: var(--bg-base); color: var(--text-base); }
             mqtt.username = YOUR_CALLSIGN<br>
             mqtt.password = YOUR_MEMBER_PASSWORD
           </div>
-          <p class="text-xs text-gray-400 mb-1"><b class="text-white">Live telemetry</b> (60 s): online/offline &bull; firmware version &bull; WiFi RSSI &bull; free heap &bull; RX/TX packets &bull; uptime.</p>
+          <p class="text-xs text-gray-400 mb-1"><b class="text-white">Live telemetry</b>: online/offline &bull; firmware version &bull; free heap &bull; RX/TX packets &bull; uptime. iGates add WiFi RSSI and stations heard in 24 hours; trackers add battery, GPS fix and satellites, speed, altitude, position (marked <i>last known</i> without a fix) and beacon count.</p>
           <p class="text-xs text-gray-400"><b class="text-white">Remote commands:</b> <b>&#x27F3; Restart</b> &mdash; instant reboot &bull; <b>&#x1F4E1; Force Beacon</b> &mdash; immediate APRS position &bull; <b>&#x21BA; Status</b> &mdash; request telemetry snapshot. Strictly private to your account.</p>
         </div>
         <div class="bg-gray-900 rounded p-3">
@@ -14440,17 +14440,16 @@ function requestIGateUpdate(encodedCall) {
   sendIGateCmd(call, 'update');
 }
 
-function renderIGates(list) {
-  var el = document.getElementById('igate-list');
-  if (!el) return;
-  _igateDevicesByCall = {};
-  if (!list || list.length === 0) {
-    el.innerHTML = '<p class="text-[11px] text-gray-600 text-center py-3">No iGates connected yet — configure your device to connect via MQTT.</p>';
-    return;
-  }
-  list.sort(function(a,b){ return String(a.call).localeCompare(String(b.call)); });
-  el.innerHTML = list.map(function(d) {
-    _igateDevicesByCall[d.call] = d;
+function igateCommandButtons(online, encodedCall) {
+  return online ? '<div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">'
+    + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'restart\')" class="bg-red-900 hover:bg-red-800 text-red-200 text-[10px] px-2 py-1.5 rounded font-bold">⟳ Restart</button>'
+    + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'beacon\')" class="bg-teal-900 hover:bg-teal-800 text-teal-200 text-[10px] px-2 py-1.5 rounded font-bold">📡 Force beacon</button>'
+    + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'telemetry\')" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-[10px] px-2 py-1.5 rounded">↻ Refresh status</button>'
+    + '<button onclick="requestIGateUpdate(\''+encodedCall+'\')" class="bg-blue-900 hover:bg-blue-800 text-blue-200 text-[10px] px-2 py-1.5 rounded font-bold">⇧ Update from GitHub</button></div>'
+    : '<p class="text-[10px] text-gray-600">Device offline — commands unavailable</p>';
+}
+
+function igateCardHTML(d) {
     var online = Boolean(d.online), call = perfEsc(d.call || 'Unknown'), encodedCall = encodeURIComponent(d.call || '');
     var dot = online ? 'bg-green-400' : 'bg-gray-600', badge = online ? 'text-green-400' : 'text-gray-500';
     var heap = d.heap_free ? (d.heap_free/1024).toFixed(0)+'k' : '—';
@@ -14504,12 +14503,7 @@ function renderIGates(list) {
           '<p><span class="text-gray-600">Device page:</span> '+localLink+'</p>',
         '</div>',
         regionDetail,
-        (online ? '<div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">'
-          + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'restart\')" class="bg-red-900 hover:bg-red-800 text-red-200 text-[10px] px-2 py-1.5 rounded font-bold">⟳ Restart</button>'
-          + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'beacon\')" class="bg-teal-900 hover:bg-teal-800 text-teal-200 text-[10px] px-2 py-1.5 rounded font-bold">📡 Force beacon</button>'
-          + '<button onclick="sendIGateCmd(decodeURIComponent(\''+encodedCall+'\'),\'telemetry\')" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-[10px] px-2 py-1.5 rounded">↻ Refresh status</button>'
-          + '<button onclick="requestIGateUpdate(\''+encodedCall+'\')" class="bg-blue-900 hover:bg-blue-800 text-blue-200 text-[10px] px-2 py-1.5 rounded font-bold">⇧ Update from GitHub</button></div>'
-          : '<p class="text-[10px] text-gray-600">Device offline — commands unavailable</p>'),
+        igateCommandButtons(online, encodedCall),
         updateNote,
         '<div id="igate-msg-'+perfEsc((d.call||'').replace(/[^A-Za-z0-9_-]/g,'_'))+'" class="text-[10px] mt-1 hidden"></div>',
         '<details class="mt-2 border-t border-gray-800 pt-2" open>',
@@ -14522,7 +14516,121 @@ function renderIGates(list) {
         '</details>',
       '</article>'
     ].join('');
-  }).join('');
+}
+
+function trackerCardHTML(d) {
+  var online = Boolean(d.online), call = perfEsc(d.call || 'Unknown'), encodedCall = encodeURIComponent(d.call || '');
+  var dot = online ? 'bg-green-400' : 'bg-gray-600', badge = online ? 'text-green-400' : 'text-gray-500';
+  // battery_pct is omitted when zero, so a reported voltage implies 0%.
+  var hasBattery = Boolean(d.battery_v || d.battery_pct), batteryPct = Number(d.battery_pct || 0);
+  var lowBattery = hasBattery && batteryPct <= 15;
+  var battery = hasBattery ? (d.battery_v ? Number(d.battery_v).toFixed(2)+' V · ' : '')+batteryPct+'%' : '—';
+  var hasFix = d.gps_fix === true, noFix = d.gps_fix === false;
+  var sats = Number(d.satellites || 0);
+  var gps = hasFix || noFix ? (hasFix ? 'Fix' : 'No fix')+' · '+sats+' satellite'+(sats===1?'':'s') : '—';
+  var speedKph = Number(d.speed_kph || 0);
+  var speed = !hasFix ? '—' : d.speed_unit === 'kmh' ? speedKph.toFixed(0)+' km/h' : (speedKph * 0.621371).toFixed(0)+' mph';
+  var altitudeM = Number(d.altitude_m || 0);
+  var altitude = !(hasFix || d.altitude_m) ? '—'
+    : (d.altitude_unit === 'ft' ? (altitudeM / 0.3048).toFixed(0)+' ft' : altitudeM.toFixed(0)+' m') + (noFix ? ' (last known)' : '');
+  var position = (d.latitude || d.longitude)
+    ? Number(d.latitude).toFixed(5)+', '+Number(d.longitude).toFixed(5)+' ('+perfEsc(d.position_source || 'position')+(noFix ? ', last known' : '')+')'
+    : 'No device position reported';
+  var heap = d.heap_free ? (d.heap_free/1024).toFixed(0)+'k' : '—';
+
+  var knownProfile = ['uk','iaru1','custom'].indexOf(d.region_profile) >= 0;
+  var presetRadio = Number(d.spreading_factor) === 12 && Number(d.bandwidth) === 125000 && Number(d.coding_rate) === 5;
+  var profileMatches = d.region_profile === 'custom'
+    || (d.region_profile === 'uk' && presetRadio && Number(d.rx_frequency) === 439912500 && Number(d.tx_frequency) === 439912500)
+    || (d.region_profile === 'iaru1' && presetRadio && Number(d.rx_frequency) === 433775000 && [433775000,433900000].indexOf(Number(d.tx_frequency)) >= 0);
+  // Only compare against a preset when the radio settings were actually reported.
+  var radioReported = Boolean(d.rx_frequency || d.tx_frequency);
+  var unconfirmed = knownProfile && !d.profile_confirmed;
+  var mismatch = knownProfile && d.profile_confirmed && radioReported && !profileMatches;
+  var health = !online ? ['Offline','text-gray-500','bg-gray-800']
+    : d.update_state === 'error' ? ['Update error','text-red-300','bg-red-950/60']
+    : lowBattery ? ['Low battery','text-amber-300','bg-amber-950/60']
+    : unconfirmed ? ['Region not confirmed','text-amber-300','bg-amber-950/60']
+    : mismatch ? ['Profile mismatch','text-amber-300','bg-amber-950/60']
+    : d.wifi_rssi && d.wifi_rssi < -75 ? ['Weak WiFi','text-amber-300','bg-amber-950/60']
+    : ['Healthy','text-green-300','bg-green-950/50'];
+
+  var regionDetail = '';
+  if (d.region_profile) {
+    var regionNames = {uk:'United Kingdom',iaru1:'IARU Region 1 common',custom:'Custom / locally coordinated'};
+    var parts = [perfEsc(knownProfile ? regionNames[d.region_profile] : d.region_profile)];
+    if (d.country_code) parts.push(perfEsc(d.country_code));
+    if (d.rx_frequency) parts.push('RX '+Number(d.rx_frequency).toLocaleString()+' Hz');
+    if (d.tx_frequency) parts.push('TX '+Number(d.tx_frequency).toLocaleString()+' Hz');
+    if (d.spreading_factor) parts.push('SF'+Number(d.spreading_factor));
+    if (d.coding_rate) parts.push('CR 4/'+Number(d.coding_rate));
+    if (d.bandwidth) parts.push(Number(d.bandwidth).toLocaleString()+' Hz');
+    if (d.tx_power) parts.push(Number(d.tx_power)+' dBm');
+    if (d.timezone) parts.push(perfEsc(d.timezone));
+    if (unconfirmed) parts.push('Operator confirmation required');
+    else if (mismatch) parts.push('Values differ from the selected preset');
+    var tone = unconfirmed || mismatch ? 'border-amber-900 bg-amber-950/30 text-amber-300' : 'border-gray-800 bg-gray-950/40 text-gray-400';
+    regionDetail = '<div class="mt-2 mb-2 rounded border '+tone+' px-2 py-1.5 text-[10px]"><span class="font-bold">Regional profile:</span> '+parts.join(' · ')+'</div>';
+  }
+
+  var tile = function(label, value, valueClass) {
+    return '<div class="bg-gray-800 rounded px-2 py-1.5"><p class="text-gray-500">'+label+'</p><p class="font-mono '+(valueClass || 'text-white')+'">'+value+'</p></div>';
+  };
+  var row = function(label, value) { return '<p><span class="text-gray-600">'+label+':</span> '+value+'</p>'; };
+  var updateNote = d.update_state && d.update_state !== 'idle' ? '<div class="mt-2 rounded border border-blue-900 bg-blue-950/40 px-2 py-1 text-[10px] text-blue-300">Firmware update: '+perfEsc(d.update_state)+' · '+perfEsc(d.update_message || '')+'</div>' : '';
+  return [
+    '<article class="bg-gray-900 border border-gray-700 rounded-lg p-2.5">',
+      '<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-2">',
+        '<div class="flex items-center flex-wrap gap-1.5"><span class="w-2 h-2 rounded-full '+dot+'"></span><span class="text-[12px] font-bold text-white font-mono">'+call+'</span><span class="text-[10px] '+badge+'">'+(online?'Online':'Offline')+'</span><span class="text-[9px] text-gray-600">'+perfEsc(d.fw || '—')+'</span><span class="rounded px-1.5 py-0.5 text-[9px] '+health[1]+' '+health[2]+'">'+health[0]+'</span></div>',
+        '<span class="text-[10px] text-gray-600">Last telemetry '+perfEsc(igateAge(d.last_seen))+'</span>',
+      '</div>',
+      '<div class="grid grid-cols-2 md:grid-cols-4 gap-1.5 mb-2 text-[10px]">',
+        tile('Battery', battery, lowBattery ? 'text-red-400' : ''),
+        tile('GPS', gps, noFix ? 'text-amber-400' : ''),
+        tile('Speed', speed),
+        tile('Altitude', altitude),
+        tile('RF RX / TX', Number(d.packets_rx || 0)+' / '+Number(d.packets_tx || 0)),
+        tile('Beacons', Number(d.beacons || 0)),
+        tile('Uptime', igateDuration(d.uptime_sec)),
+        tile('Free heap', heap),
+      '</div>',
+      '<div class="grid sm:grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-gray-500 border-t border-gray-800 pt-2 mb-2">',
+        row('Hardware', perfEsc(d.board || 'Not reported')),
+        row('Position', position),
+        d.wifi_rssi ? row('WiFi signal', Number(d.wifi_rssi)+' dBm') : '',
+        d.aprs_server ? row('APRS-IS', perfEsc(d.aprs_server)) : '',
+        d.local_ip ? row('Device page', '<a target="_blank" rel="noopener" href="http://'+perfEsc(d.local_ip)+'/" class="text-blue-400 hover:underline">Open local interface ↗</a>') : '',
+      '</div>',
+      regionDetail,
+      igateCommandButtons(online, encodedCall),
+      updateNote,
+      '<div id="igate-msg-'+perfEsc((d.call||'').replace(/[^A-Za-z0-9_-]/g,'_'))+'" class="text-[10px] mt-1 hidden"></div>',
+    '</article>'
+  ].join('');
+}
+
+// Member's LoRa devices, grouped by type. Keeps its original name because the
+// WebSocket handler and the global export list refer to it.
+function renderIGates(list) {
+  var el = document.getElementById('igate-list');
+  if (!el) return;
+  _igateDevicesByCall = {};
+  if (!list || list.length === 0) {
+    el.innerHTML = '<p class="text-[11px] text-gray-600 text-center py-3">No trackers or iGates connected yet — configure your device to connect via MQTT.</p>';
+    return;
+  }
+  list.sort(function(a,b){ return String(a.call).localeCompare(String(b.call)); });
+  var trackers = [], gates = [];
+  list.forEach(function(d) {
+    _igateDevicesByCall[d.call] = d;
+    (d.device_type === 'tracker' ? trackers : gates).push(d);
+  });
+  var group = function(title, devices, card) {
+    if (!devices.length) return '';
+    return '<h5 class="text-[10px] uppercase tracking-wide text-gray-500 font-bold pt-1">'+title+'</h5>'
+      + devices.map(function(d) { return card(d); }).join('');
+  };
+  el.innerHTML = group('Trackers', trackers, trackerCardHTML) + group('iGates', gates, igateCardHTML);
 }
 
 function sendIGateCmd(deviceCall, cmd) {
@@ -15603,24 +15711,24 @@ async function _mapdlDownload(){
           </div><!-- end right column -->
           </div><!-- end 2-col grid -->
 
-          <!-- ── LoRa APRS iGate Devices ──────────────────────────────── -->
+          <!-- ── LoRa APRS Devices (trackers and iGates) ──────────────── -->
           <div class="bg-gray-800 border border-gray-700 rounded p-2 mt-2">
             <div class="flex items-center justify-between mb-1">
-              <p class="text-[11px] text-purple-400 font-bold uppercase">📡 My LoRa APRS iGate Devices</p>
+              <p class="text-[11px] text-purple-400 font-bold uppercase">📡 My LoRa APRS Devices</p>
               <button onclick="loadIGates()" class="text-[10px] text-gray-500 hover:text-gray-300">↻ Refresh</button>
             </div>
-            <p class="text-[10px] text-gray-500 mb-2">ESP32 iGate devices connect here for private telemetry, RF history and remote control.</p>
+            <p class="text-[10px] text-gray-500 mb-2">ESP32 LoRa APRS trackers and iGates connect here for private telemetry and remote control. iGates also keep RF history.</p>
             <div class="bg-gray-900/70 border border-gray-700 rounded p-2 mb-2">
               <p class="text-[9px] uppercase tracking-wide text-purple-400 font-bold mb-1.5">MQTT device settings</p>
               <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5 text-[10px]">
-                <div><span class="text-gray-600 block">Server</span><code class="text-purple-300 select-all">www.aprsnet.uk</code></div>
+                <div><span class="text-gray-600 block">Server</span><code class="text-purple-300 select-all">80.64.216.113</code></div>
                 <div><span class="text-gray-600 block">Port</span><code class="text-purple-300 select-all">1883</code></div>
                 <div><span class="text-gray-600 block">Username</span><code class="text-purple-300">Your member callsign</code></div>
                 <div><span class="text-gray-600 block">Password</span><code class="text-purple-300">Your member password</code></div>
               </div>
             </div>
             <div id="igate-list" class="space-y-1.5">
-              <p class="text-[11px] text-gray-600 text-center py-3">No iGates connected yet — configure your device to connect via MQTT.</p>
+              <p class="text-[11px] text-gray-600 text-center py-3">No trackers or iGates connected yet — configure your device to connect via MQTT.</p>
             </div>
           </div>
 
