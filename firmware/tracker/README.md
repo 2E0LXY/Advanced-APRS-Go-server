@@ -2,7 +2,7 @@
 
 Standalone firmware for the **LilyGO T-Deck Plus** ESP32-S3 field terminal.
 
-[![Build](https://github.com/2E0LXY/2E0LXY-LoRa-APRS-Tracker/actions/workflows/build.yml/badge.svg)](https://github.com/2E0LXY/2E0LXY-LoRa-APRS-Tracker/actions)
+[![Build](https://github.com/2E0LXY/Advanced-APRS-Go-server/actions/workflows/firmware-tracker.yml/badge.svg)](https://github.com/2E0LXY/Advanced-APRS-Go-server/actions/workflows/firmware-tracker.yml)
 
 ## Hardware
 
@@ -24,13 +24,13 @@ Standalone firmware for the **LilyGO T-Deck Plus** ESP32-S3 field terminal.
 - **Station list** — live list of heard LoRa and APRS-IS stations with distance/bearing
 - **APRS-IS gateway** — connects to `www.aprsnet.uk:14580` via WiFi
 - **aprsnet.uk MQTT** — telemetry to the iGate management dashboard (port 1883)
-- **OTA updates** — checks GitHub releases every 6 hours; auto-installs over WiFi
+- **OTA updates** — checks the `firmware-latest` release every 6 hours; auto-installs over WiFi
 - **TFT display** — status view, station list, messages; 1-second refresh
 
 ## Quick Start
 
 ### Flash (pre-built)
-Download `2E0LXY-TDeck-Plus-full-flash.bin` from [Releases](../../releases/latest) and flash:
+Download `2E0LXY-TDeck-Plus-full-flash.bin` from the [firmware-latest release](https://github.com/2E0LXY/Advanced-APRS-Go-server/releases/tag/firmware-latest) and flash:
 ```bash
 esptool.py --chip esp32s3 --port /dev/ttyUSB0 --baud 921600 \
   write_flash 0x0 2E0LXY-TDeck-Plus-full-flash.bin
@@ -41,8 +41,8 @@ Or use the web flasher on [aprsnet.uk](https://aprsnet.uk).
 
 ### Build from source
 ```bash
-git clone https://github.com/2E0LXY/2E0LXY-LoRa-APRS-Tracker
-cd 2E0LXY-LoRa-APRS-Tracker
+git clone https://github.com/2E0LXY/Advanced-APRS-Go-server
+cd Advanced-APRS-Go-server/firmware/tracker
 pio run -e t-deck-plus
 pio run -e t-deck-plus -t upload
 ```
@@ -92,8 +92,8 @@ When `mqtt.active = true`, the tracker appears in **Member Settings → 📡 My 
 
 ## Related
 
-- [2E0LXY LoRa APRS iGate](https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate) — fixed station iGate firmware
+- [2E0LXY LoRa APRS iGate](../igate/README.md) — fixed station iGate firmware
 - [APRS Net UK](https://www.aprsnet.uk) — live map, messaging, iGate management
 
 ## Licence
-GNU GPL v3 — see [LICENSE](LICENSE)
+GNU GPL v3 — see [LICENCE](../../LICENCE)

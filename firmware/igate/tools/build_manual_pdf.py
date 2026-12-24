@@ -88,7 +88,7 @@ def page_decor(canvas, doc):
     canvas.line(16 * mm, 13 * mm, width - 16 * mm, 13 * mm)
     canvas.setFillColor(MUTED)
     canvas.setFont("Helvetica", 7.5)
-    canvas.drawString(16 * mm, 8 * mm, "github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate")
+    canvas.drawString(16 * mm, 8 * mm, "github.com/2E0LXY/Advanced-APRS-Go-server (firmware/igate)")
     canvas.drawRightString(width - 16 * mm, 8 * mm, f"Page {doc.page}")
     canvas.restoreState()
 

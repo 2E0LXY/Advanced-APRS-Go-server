@@ -55,19 +55,19 @@ releases the receiver from standby when live GPS is enabled.
 
 ### Browser installer
 
-1. Open the 2E0LXY GitHub Pages installer in desktop Chrome or Edge.
+1. Open the Firmware Flasher on aprsnet.uk in desktop Chrome or Edge.
 2. Connect one supported board directly by USB.
-3. Select the exact board installer. V3.2 and V4 cannot be distinguished
-   by chip family because both use ESP32-S3.
+3. Select the exact board. V3.2 and V4 cannot be distinguished by chip
+   family because both use ESP32-S3.
 4. Choose its serial device.
 5. Confirm installation and wait for verification and reboot.
 
-The full installer can erase stored settings. Existing stations should
+A full installation can erase stored settings. Existing stations should
 download a configuration backup first.
 
 ### Manual USB flash
 
-Download the matching full-flash image from GitHub Releases and write it
+Download the matching full-flash image from the firmware-latest release and write it
 to address `0x0`:
 
 - `2E0LXY-Heltec-V3.2-full-flash.bin` for Heltec ESP32-S3.
@@ -77,7 +77,7 @@ to address `0x0`:
 ### OTA update
 
 Open **Update** in the device interface. The page compares the installed
-version with the latest 2E0LXY GitHub release. The compiled board identity
+version with the current release, read through aprsnet.uk. The compiled board identity
 selects the exact V3.2, V4 or LilyGO OTA filename. Installation is enabled
 only when that compatible asset is attached.
 
@@ -214,7 +214,7 @@ do not use a listed zone. Confirm the displayed time after changing it.
 
 The GitHub updater performs these checks:
 
-1. Read the latest release from the standalone 2E0LXY repository.
+1. Read the version file of the firmware-latest release, through aprsnet.uk.
 2. Confirm that the matching Heltec or LilyGO OTA image is attached.
 3. Compare semantic versions.
 4. Require operator confirmation.
@@ -266,9 +266,9 @@ upload. Do not upload the full-flash image through the OTA form.
 
 ## 18. Project links
 
-- Source: https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate
-- Releases: https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate/releases
-- Installer: https://2e0lxy.github.io/2E0LXY-LoRa-APRS-iGate/
+- Source: https://github.com/2E0LXY/Advanced-APRS-Go-server/tree/main/firmware/igate
+- Releases: https://github.com/2E0LXY/Advanced-APRS-Go-server/releases/tag/firmware-latest
+- Installer: https://aprsnet.uk/ (Firmware Flasher)
 - APRS Net UK: https://www.aprsnet.uk/
 
 ## 19. Acknowledgement

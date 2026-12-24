@@ -275,6 +275,24 @@ echo "M0XYZ>APRS,TCPIP*:=5342.10N/00130.50W-Test" | nc -u -w1 YOUR-IP 14580
 
 ---
 
+## Firmware
+
+The LoRa APRS tracker and iGate firmware live in this repository. See [firmware/README.md](firmware/README.md) for features and full detail.
+
+| Item | Detail |
+|------|--------|
+| Layout | `firmware/tracker` (LilyGO T-Deck Plus), `firmware/igate` (Heltec V3.2/V4, LilyGO LoRa32 V2.1) |
+| Build | `pio run -e <environment>` inside the folder |
+| Release tags | `tracker-vX.Y.Z`, `igate-vX.Y.Z` (never marked "latest") |
+| Current images | Rolling release `firmware-latest` |
+| Over-the-air updates | Devices download from `releases/download/firmware-latest/` |
+| Web flasher | `/api/firmware-release` lists images; `/api/firmware-proxy` serves them |
+| Licences | Server: GPL v3 ([LICENCE](LICENCE)). Tracker: GPL v3, vendored WebSockets library LGPL. iGate: GPL v3 ([LICENSE](firmware/igate/LICENSE)), based on CA2RXU's LoRa APRS iGate |
+
+A change that only touches `firmware/` or the firmware workflows does not redeploy the website.
+
+---
+
 ## Deployment
 
 ### Auto-deploy via GitHub Actions

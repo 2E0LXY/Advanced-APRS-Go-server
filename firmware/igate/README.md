@@ -4,8 +4,8 @@ Firmware for Heltec WiFi LoRa 32 V3.2, Heltec WiFi LoRa 32 V4 and LilyGO TTGO Lo
 boards operating as regional LoRa APRS iGates and configurable digipeaters.
 The Heltec build also supports an external GPS-positioned station.
 
-[Web installer](https://2e0lxy.github.io/2E0LXY-LoRa-APRS-iGate/) |
-[Firmware downloads](https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate/releases/latest) |
+[Web installer](https://aprsnet.uk/) |
+[Firmware downloads](https://github.com/2E0LXY/Advanced-APRS-Go-server/releases/tag/firmware-latest) |
 [Manual](docs/2E0LXY-LoRa-APRS-iGate-Manual.pdf) |
 [APRS Net UK](https://www.aprsnet.uk/)
 
@@ -36,7 +36,7 @@ The Heltec build also supports an external GPS-positioned station.
 ## Install
 
 The easiest installation method is the
-[2E0LXY browser installer](https://2e0lxy.github.io/2E0LXY-LoRa-APRS-iGate/).
+Firmware Flasher on [aprsnet.uk](https://aprsnet.uk/).
 Use Chrome or Edge on a computer connected to one supported board by USB.
 Select the exact Heltec generation because V3.2 and V4 are both ESP32-S3
 boards but have different RF and flash hardware. LilyGO is detected as ESP32.
