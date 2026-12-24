@@ -33,3 +33,12 @@ aprs_server.prev
 go.mod.pretracked-*
 go.sum.pretracked-*
 FETCH_HEAD
+
+# PlatformIO output and local firmware builds
+.pio/
+firmware/*/dist/
+firmware/igate/data_embed/*.gz
+__pycache__/
+
+# The *.py rule above is for temporary patch scripts, not firmware tools
+!firmware/**/*.py

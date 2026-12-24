@@ -1,0 +1,116 @@
+name: Firmware - tracker
+
+# LilyGO T-Deck Plus. Pushes and pull requests build only; a tracker-vX.Y.Z tag
+# also publishes the release.
+
+on:
+  push:
+    branches: ['**']
+    tags: ['tracker-v*']
+    paths:
+      - 'firmware/tracker/**'
+      - '.github/workflows/firmware-tracker.yml'
+      - '.github/scripts/publish-firmware.sh'
+  pull_request:
+    paths:
+      - 'firmware/tracker/**'
+      - '.github/workflows/firmware-tracker.yml'
+      - '.github/scripts/publish-firmware.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware/tracker
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-tracker-${{ hashFiles('firmware/tracker/platformio.ini') }}
+
+      - name: Stamp FW_VERSION from the tag
+        if: startsWith(github.ref, 'refs/tags/tracker-v')
+        run: |
+          VER="${GITHUB_REF_NAME#tracker-v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must be tracker-vX.Y.Z"; exit 1; }
+          sed -i "s/#define FW_VERSION \".*\"/#define FW_VERSION \"${VER}\"/" include/board_pins.h
+          grep -F "#define FW_VERSION \"${VER}\"" include/board_pins.h
+
+      - name: Build firmware
+        run: pio run -e t-deck-plus
+
+      - name: Create full-flash image (bootloader + partitions + app)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD=".pio/build/t-deck-plus"
+          FRAMEWORK="$HOME/.platformio/packages/framework-arduinoespressif32"
+          ESPTOOL="$HOME/.platformio/packages/tool-esptoolpy/esptool.py"
+          mkdir -p dist
+          cp "$BUILD/firmware.bin" dist/2E0LXY-TDeck-Plus-firmware.bin
+          cp "$BUILD/firmware.elf" dist/2E0LXY-TDeck-Plus-firmware.elf 2>/dev/null || true
+          # T-Deck Plus = ESP32-S3, 16MB flash, bootloader at 0x0 (no 0x1000
+          # offset - that's only for classic ESP32). This merged image can be
+          # safely written starting at 0x0 with a full chip erase, unlike the
+          # app-only firmware.bin above which REQUIRES an existing bootloader.
+          python "$ESPTOOL" --chip esp32s3 merge_bin \
+            -o dist/2E0LXY-TDeck-Plus-full-flash.bin \
+            --flash_mode qio \
+            --flash_freq 80m \
+            --flash_size 16MB \
+            0x0000  "$BUILD/bootloader.bin" \
+            0x8000  "$BUILD/partitions.bin" \
+            0xe000  "$FRAMEWORK/tools/partitions/boot_app0.bin" \
+            0x10000 "$BUILD/firmware.bin"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-firmware
+          path: firmware/tracker/dist/
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/tracker-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Shared with the iGate: both write the firmware-latest release.
+    concurrency:
+      group: firmware-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tracker-firmware
+          path: ${{ runner.temp }}/dist
+
+      - name: Publish releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/publish-firmware.sh tracker "${GITHUB_REF_NAME#tracker-v}" "$RUNNER_TEMP/dist"
+
+  sign:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/firmware-minisign.yml
+    secrets: inherit
