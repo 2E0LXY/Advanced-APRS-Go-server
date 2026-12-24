@@ -107,18 +107,18 @@ body{margin:0;background:#061321;color:#e8f3ff;font-family:system-ui,sans-serif}
 <div id="status" class="status">Contacting GitHub…</div><div class="actions"><button id="install" disabled>Install latest firmware</button><button id="check">Check again</button><a href="/update">Manual firmware upload</a></div>
 <div class="warning"><strong>Before updating:</strong> keep the iGate powered and connected to Wi-Fi. Configuration is retained. The device verifies the firmware write before rebooting.</div>
 </section></main><script>
-const current='CURRENT_VERSION',assetName='OTA_ASSET_NAME',boardName='OTA_BOARD_NAME',api='https://api.github.com/repos/2E0LXY/2E0LXY-LoRa-APRS-iGate/releases/latest';let asset=null;
-const el=id=>document.getElementById(id),parts=v=>v.replace(/^[^0-9]*/,'').split('.').map(n=>parseInt(n)||0);
+const current='CURRENT_VERSION',assetName='OTA_ASSET_NAME',boardName='OTA_BOARD_NAME',proxy='https://aprsnet.uk/api/firmware-proxy?repo=2E0LXY/Advanced-APRS-Go-server&asset=';let asset=null;
+const el=id=>document.getElementById(id),parts=v=>v.replace(/^2E0LXY-/,'').replace(/^[^0-9]*/,'').split('.').map(n=>parseInt(n)||0);
 function newer(a,b){const x=parts(a),y=parts(b);for(let i=0;i<3;i++){if((x[i]||0)!==(y[i]||0))return(x[i]||0)>(y[i]||0)}return false}
 async function check(){asset=null;el('install').disabled=true;el('latest').textContent='Checking…';el('status').className='status';el('status').textContent='Contacting GitHub…';
-try{const r=await fetch(api,{cache:'no-store',headers:{Accept:'application/vnd.github+json'}});if(!r.ok)throw Error('GitHub returned '+r.status);const d=await r.json();el('latest').textContent=d.tag_name;
-asset=(d.assets||[]).find(a=>a.name.toLowerCase()===assetName.toLowerCase());if(!asset)throw Error('Compatible '+boardName+' OTA image is not attached to this release');
-if(newer(d.tag_name,current)){el('status').className='status available';el('status').textContent='Update available: '+d.name;el('install').disabled=false}else{el('status').className='status good';el('status').textContent='This iGate is already running the latest release.'}}
+try{const r=await fetch(proxy+'igate-version.json',{cache:'no-store'});if(r.status===404)throw Error('no firmware release is published yet');if(!r.ok)throw Error('server returned '+r.status);const d=await r.json();el('latest').textContent='v'+d.version;
+asset=d.files[assetName];if(!asset)throw Error('Compatible '+boardName+' OTA image is not in this release');
+if(newer(d.version,current)){el('status').className='status available';el('status').textContent='Update available: v'+d.version;el('install').disabled=false}else{el('status').className='status good';el('status').textContent='This iGate is already running the latest release.'}}
 catch(e){el('status').className='status error';el('status').textContent='Update check failed: '+e.message}}
 async function install(){if(!asset||!confirm('Install '+el('latest').textContent+' now? Do not disconnect power.'))return;el('install').disabled=true;
-try{el('status').className='status available';el('status').textContent='Downloading firmware from GitHub…';const d=await fetch(asset.browser_download_url);if(!d.ok)throw Error('download failed ('+d.status+')');const blob=await d.blob();
+try{el('status').className='status available';el('status').textContent='Downloading firmware from GitHub…';const d=await fetch(proxy+assetName,{cache:'no-store'});if(!d.ok)throw Error('download failed ('+d.status+')');const blob=await d.blob();if(blob.size!==asset.size)throw Error('download is incomplete');
 el('status').textContent='Preparing device…';let r=await fetch('/ota/start?mode=firmware');if(!r.ok)throw Error('device rejected update start');
-const form=new FormData();form.append('firmware',blob,asset.name);el('status').textContent='Installing firmware… Keep power connected.';r=await fetch('/ota/upload',{method:'POST',body:form});if(!r.ok)throw Error(await r.text());
+const form=new FormData();form.append('firmware',blob,assetName);el('status').textContent='Installing firmware… Keep power connected.';r=await fetch('/ota/upload',{method:'POST',body:form});if(!r.ok)throw Error(await r.text());
 el('status').className='status good';el('status').textContent='Update installed. The iGate is rebooting…';setTimeout(()=>location.href='/',12000)}
 catch(e){el('status').className='status error';el('status').textContent='Update failed: '+e.message;el('install').disabled=false}}
 el('check').onclick=check;el('install').onclick=install;check();

@@ -114,7 +114,7 @@ namespace OTA_Utils {
         githubUpdateMessage = "Downloading the board-specific release from GitHub";
         onOTAStart();
 
-        const String url = String("https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate/releases/latest/download/") + asset;
+        const String url = String("https://github.com/2E0LXY/Advanced-APRS-Go-server/releases/download/firmware-latest/") + asset;
         WiFiClientSecure secureClient;
         // GitHub rotates its certificate chain. The release URL and board asset
         // are fixed here, and Update.end(true) validates the ESP image before

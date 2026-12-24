@@ -14,7 +14,7 @@
  *   - OTA firmware update from GitHub releases
  *
  * Hardware: LilyGO T-Deck Plus (ESP32-S3, 16MB Flash, 8MB PSRAM)
- * Repository: https://github.com/2E0LXY/2E0LXY-LoRa-APRS-Tracker
+ * Repository: https://github.com/2E0LXY/Advanced-APRS-Go-server/tree/main/firmware/tracker
  */
 
 #include <Arduino.h>

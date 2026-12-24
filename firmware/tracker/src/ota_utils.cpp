@@ -5,9 +5,13 @@
 #include <HTTPClient.h>
 #include <Update.h>
 #include <ArduinoJson.h>
+#include <mbedtls/sha256.h>
 #include "board_pins.h"
 
-static const char* GITHUB_REPO    = "2E0LXY/2E0LXY-LoRa-APRS-Tracker";
+// Rolling release holding the current images and their version file. The
+// repository's "latest" release is the server's, so it cannot be used.
+static const char* RELEASE_BASE   = "https://github.com/2E0LXY/Advanced-APRS-Go-server/releases/download/firmware-latest/";
+static const char* MANIFEST       = "tracker-version.json";
 static const char* CURRENT_VER    = FW_VERSION;
 static const char* OTA_ASSET      = "2E0LXY-TDeck-Plus-firmware.bin";
 static uint32_t   lastCheckMs     = 0;
@@ -17,7 +21,8 @@ static const uint32_t CHECK_INTERVAL = 6UL * 3600UL * 1000UL; // 6 hours
 // TLS: certificate validation is skipped (setInsecure). GitHub asset
 // downloads redirect across multiple CDN hosts, each with different
 // certificate chains. TLS still encrypts the transfer; binary integrity
-// relies on fetching only from this repo over HTTPS.
+// relies on fetching only from this repo over HTTPS. The size and SHA-256 check
+// against the version file catches a damaged or mismatched download.
 
 static bool compareVersions(const String& current, const String& latest) {
     // Simple semver compare: returns true if latest > current
@@ -30,6 +35,40 @@ static bool compareVersions(const String& current, const String& latest) {
     return false;
 }
 
+// Writes the download to the update partition, hashing it on the way. Stops if
+// the connection drops or stalls for 15 s. Returns the bytes written.
+static size_t writeAndHash(WiFiClient& stream, size_t size, String& shaHex) {
+    static uint8_t buf[1024];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts_ret(&ctx, 0);
+
+    size_t written = 0;
+    uint32_t lastData = millis();
+    while (written < size) {
+        size_t available = stream.available();
+        if (available == 0) {
+            if (!stream.connected() || millis() - lastData > 15000) break;
+            delay(1);
+            continue;
+        }
+        size_t want = min(min(available, sizeof(buf)), size - written);
+        size_t n = stream.readBytes(buf, want);
+        if (n == 0 || Update.write(buf, n) != n) break;
+        mbedtls_sha256_update_ret(&ctx, buf, n);
+        written += n;
+        lastData = millis();
+    }
+
+    uint8_t digest[32];
+    mbedtls_sha256_finish_ret(&ctx, digest);
+    mbedtls_sha256_free(&ctx);
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
+    shaHex = hex;
+    return written;
+}
+
 void OTA_Utils::checkAndUpdate(bool force) {
     if (!WiFi.isConnected()) return;
 
@@ -38,11 +77,8 @@ void OTA_Utils::checkAndUpdate(bool force) {
     https.setTimeout(15000);
 
     HTTPClient http;
-    String url = "https://api.github.com/repos/";
-    url += GITHUB_REPO;
-    url += "/releases/latest";
-
-    if (!http.begin(https, url)) return;
+    if (!http.begin(https, String(RELEASE_BASE) + MANIFEST)) return;
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.addHeader("User-Agent", "2E0LXY-Tracker");
     int code = http.GET();
     if (code != 200) { http.end(); return; }
@@ -53,27 +89,22 @@ void OTA_Utils::checkAndUpdate(bool force) {
     JsonDocument doc;
     if (deserializeJson(doc, body) != DeserializationError::Ok) return;
 
-    String tag = doc["tag_name"] | "";
-    if (tag.startsWith("v")) tag = tag.substring(1);
+    String latest = doc["version"] | "";
+    if (latest.isEmpty()) return;
 
-    Serial.printf("OTA: running=%s latest=%s\n", CURRENT_VER, tag.c_str());
-    if (!force && !compareVersions(CURRENT_VER, tag)) return;
+    Serial.printf("OTA: running=%s latest=%s\n", CURRENT_VER, latest.c_str());
+    if (!force && !compareVersions(CURRENT_VER, latest)) return;
 
-    // Find the app image asset. Exact name only: releases also carry the
-    // merged full-flash image, which must never be written by OTA.
-    String binUrl;
-    for (auto asset : doc["assets"].as<JsonArray>()) {
-        String name = asset["name"] | "";
-        if (name == OTA_ASSET) {
-            binUrl = asset["browser_download_url"] | "";
-            break;
-        }
-    }
-    if (binUrl.isEmpty()) {
-        Serial.printf("OTA: release has no %s asset\n", OTA_ASSET);
+    // Exact name only: the release also carries the merged full-flash image,
+    // which must never be written by OTA.
+    size_t expectedSize = doc["files"][OTA_ASSET]["size"] | 0;
+    String expectedSha  = doc["files"][OTA_ASSET]["sha256"] | "";
+    if (expectedSize == 0 || expectedSha.length() != 64) {
+        Serial.printf("OTA: %s does not describe %s\n", MANIFEST, OTA_ASSET);
         return;
     }
 
+    String binUrl = String(RELEASE_BASE) + OTA_ASSET;
     Serial.println("OTA: downloading " + binUrl);
 
     WiFiClientSecure client;
@@ -85,20 +116,30 @@ void OTA_Utils::checkAndUpdate(bool force) {
     if (dlCode != 200) { dlHttp.end(); return; }
 
     int totalSize = dlHttp.getSize();
-    WiFiClient* stream = dlHttp.getStreamPtr();
+    if (totalSize < 0 || (size_t)totalSize != expectedSize) {
+        Serial.printf("OTA: size %d, expected %u\n", totalSize, (unsigned)expectedSize);
+        dlHttp.end();
+        return;
+    }
 
-    if (!Update.begin(totalSize > 0 ? totalSize : UPDATE_SIZE_UNKNOWN)) {
+    if (!Update.begin(expectedSize)) {
         Serial.println("OTA: not enough space");
         dlHttp.end();
         return;
     }
 
-    size_t written = Update.writeStream(*stream);
+    String sha;
+    size_t written = writeAndHash(*dlHttp.getStreamPtr(), expectedSize, sha);
     dlHttp.end();
 
-    if (totalSize > 0 && written != (size_t)totalSize) {
-        Serial.printf("OTA: short write %u of %d bytes: %s\n",
-                      (unsigned)written, totalSize, Update.errorString());
+    if (written != expectedSize) {
+        Serial.printf("OTA: short write %u of %u bytes: %s\n",
+                      (unsigned)written, (unsigned)expectedSize, Update.errorString());
+        Update.abort();
+        return;
+    }
+    if (!sha.equalsIgnoreCase(expectedSha)) {
+        Serial.println("OTA: SHA-256 mismatch, image discarded");
         Update.abort();
         return;
     }

@@ -100,6 +100,7 @@ namespace MQTT_Utils {
         if (!pubSub.connected()) return;
 
         JsonDocument doc;
+        doc["device_type"] = "igate";
         doc["fw"]         = versionDate;
         doc["uptime"]     = millis() / 1000;
         doc["heap"]       = ESP.getFreeHeap();
