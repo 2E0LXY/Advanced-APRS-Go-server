@@ -1201,6 +1201,58 @@ func verifyPasscode(callsign, passcode string) bool {
 	return fmt.Sprintf("%d", hash&0x7fff) == passcode
 }
 
+// gateSourceRe is a source address an iGate can have heard: a call with an optional SSID.
+var gateSourceRe = regexp.MustCompile(`^[A-Z0-9]{3,9}(-[A-Z0-9]{1,2})?$`)
+
+func isOwnPacket(packet, callsign string) bool {
+	return callsign != "" && strings.HasPrefix(strings.ToUpper(packet), strings.ToUpper(callsign)+">")
+}
+
+// isGatedPacket reports whether packet is another station's packet that the
+// client logged in as callsign heard on RF. An iGate marks such a packet by
+// ending the path with qAR (two-way) or qAO (receive-only) and its own login,
+// e.g. "M0ABC>APRS,WIDE1-1,qAR,G4XYZ-10:payload". Any other foreign packet
+// is still refused, as are packets that must not go to the internet
+// (NOGATE, RFONLY) or that came from it (TCPIP, TCPXX, and third-party
+// packets carrying one of those in their inner header).
+func isGatedPacket(packet, callsign string) bool {
+	header, payload, ok := strings.Cut(packet, ":")
+	if !ok || payload == "" || callsign == "" {
+		return false
+	}
+	source, path, ok := strings.Cut(strings.ToUpper(header), ">")
+	if !ok || !gateSourceRe.MatchString(source) {
+		return false
+	}
+	parts := strings.Split(path, ",")
+	n := len(parts)
+	if n < 3 || parts[0] == "" || (parts[n-2] != "QAR" && parts[n-2] != "QAO") || parts[n-1] != strings.ToUpper(callsign) {
+		return false
+	}
+	for _, p := range parts[1 : n-2] {
+		if strings.HasPrefix(p, "QA") || neverGated(p) {
+			return false
+		}
+	}
+	if strings.HasPrefix(payload, "}") {
+		inner, _, _ := strings.Cut(strings.ToUpper(payload), ":")
+		for _, p := range strings.Split(inner, ",") {
+			if neverGated(p) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func neverGated(pathElement string) bool {
+	switch strings.TrimSuffix(pathElement, "*") {
+	case "TCPIP", "TCPXX", "NOGATE", "RFONLY":
+		return true
+	}
+	return false
+}
+
 func injectQConstruct(packet, qType string) string {
 	config.RLock()
 	srv := config.ServerName
@@ -2210,8 +2262,8 @@ func handleTCPClient(conn net.Conn) {
 			continue
 		}
 
-		// Incoming packet from client — must start with their callsign
-		if !strings.HasPrefix(strings.ToUpper(line), client.callsign+">") {
+		// Incoming packet from client: its own, or one its iGate heard on the air
+		if !isOwnPacket(line, client.callsign) && !isGatedPacket(line, client.callsign) {
 			continue
 		}
 		if !client.verified {
