@@ -78,6 +78,10 @@ func TestTCPClientGatesOtherStations(t *testing.T) {
 			}
 		}
 	}
+	// The duplicate cache is shared: start clean so that the test can be repeated
+	dupesMu.Lock()
+	clear(dupes)
+	dupesMu.Unlock()
 	gated := "M0ABC-9>APRS,WIDE1-1,qAR,G4XYZ-10:>gated %s"
 	pass := fmt.Sprint(calcAPRSPasscode("G4XYZ"))
 
