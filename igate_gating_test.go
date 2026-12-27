@@ -78,6 +78,12 @@ func TestTCPClientGatesOtherStations(t *testing.T) {
 			}
 		}
 	}
+	// The server looks up stored messages shortly after a login
+	memberStoreMu.Lock()
+	if memberStore == nil {
+		memberStore = &MemberStore{}
+	}
+	memberStoreMu.Unlock()
 	// The duplicate cache is shared: start clean so that the test can be repeated
 	dupesMu.Lock()
 	clear(dupes)
