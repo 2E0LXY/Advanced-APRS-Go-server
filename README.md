@@ -82,6 +82,7 @@ The device list (`GET /api/member/igates` and the `igate_status` WebSocket messa
 
 - Standard APRS-IS protocol — compatible with APRSDroid, YAAC, APRSIS32, Xastir, Direwolf
 - Full login/logresp handshake; verified clients can inject packets upstream
+- Verified iGates can pass on other stations' packets: the path must end with `qAR` or `qAO` and the login callsign, e.g. `M0ABC>APRS,WIDE1-1,qAR,G4XYZ-10:...`
 - Keepalive `#` lines every 20 seconds per spec
 
 ### 🛰 UDP Hardware Tracker Support (port 14580)
